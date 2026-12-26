@@ -671,6 +671,40 @@ function backupBox(leg, d) {
       ${st.b.n < MIN_BK ? ` · ควรดูอีก ${MIN_BK - st.b.n} งวด` : ready ? ' · <b style="color:#1e6b34">สำรองดีกว่า</b>' : ''}</div>
     <div class="row" style="margin-top:6px;gap:6px"><button class="btn sm ${ready ? 'pri' : ''}" data-bkswap="${t.id}">⇄ ใช้สำรองเป็นสูตรจริง</button><button class="btn sm ghost" data-bkdel="${t.id}">ลบสำรอง</button></div></div>`;
 }
+// ----- ประวัติสูตรรายวัน: ดูสูตรที่เคยใช้ + ผล แล้วกลับไปใช้สูตรเดิมได้ -----
+S.fhOpen = S.fhOpen || new Set();
+function formulaPeriods(leg) {
+  const id = baseId(leg), mode = legMode(leg), today = todayBKK();
+  const list = (S.flog?.get(id + '|' + mode) || []).filter(r => r.from_date <= today);
+  const out = [];
+  for (const r of list) { const last = out[out.length - 1]; if (last && sameF(last.formula, r.formula)) continue; if (last) last.to = addDays(r.from_date, -1); out.push({ formula: r.formula, from: r.from_date, to: today }); }
+  if (!out.length) out.push({ formula: leg.formula || '', from: '2000-01-01', to: today });
+  return out.reverse();   // ล่าสุดก่อน
+}
+function formulaHistoryBox(leg) {
+  if (S.share) return '';
+  const id = baseId(leg), mode = legMode(leg), key = id + '|' + mode, per = formulaPeriods(leg), open = S.fhOpen.has(key), today = todayBKK();
+  const btn = `<button class="btn sm ${open ? 'pri' : ''}" data-fh="${key}">ประวัติสูตร (${per.length})</button>`;
+  if (!open) return `<div class="row" style="margin-top:8px">${btn}</div>`;
+  const b = (u) => `<b class="${cls(u)}" style="font-family:var(--mono)">${fmt(u * S.settings.stake)}</b>`;
+  const L = { ...leg, mode: mode === 'cut' ? 'cut' : leg.mode };
+  const sum = (f, a, z) => { let u = 0, n = 0, w = 0; for (const x of backtestLeg(L, f, a, z)) { u += x.unit; n++; if (x.hit) w++; } return { u, n, w }; };
+  const d30 = addDays(today, -30), d90 = addDays(today, -90);
+  const rows = per.map((p, i) => {
+    const cur = i === 0 && sameF(p.formula, leg.formula);
+    const used = sum(p.formula, p.from === '2000-01-01' ? addDays(p.to, -90) : p.from, cur ? addDays(today, -1) : p.to);
+    const r30 = sum(p.formula, d30, addDays(today, -1)), r90 = sum(p.formula, d90, addDays(today, -1));
+    const range = p.from === '2000-01-01' ? `ก่อน ${thDate(addDays(p.to, 1), { day: 'numeric', month: 'short' })}` : `${thDate(p.from, { day: 'numeric', month: 'short' })}${cur ? ' – ปัจจุบัน' : ' – ' + thDate(p.to, { day: 'numeric', month: 'short' })}`;
+    return `<div style="padding:7px 9px;border-top:1px solid var(--line);${cur ? 'background:#eef8f1;' : ''}">
+      <div class="row" style="justify-content:space-between;gap:6px"><span><b style="font-family:var(--mono)">${esc(p.formula || '—')}</b>${cur ? ' <span class="chip" style="font-size:10.5px">ใช้อยู่</span>' : ''}</span>
+        ${cur ? '' : `<button class="btn sm" data-revert="${esc(p.formula)}" data-legkey="${key}">↩ กลับไปใช้</button>`}</div>
+      <div style="font-size:11.5px;color:#7a7468;margin-top:2px">${range} · ตอนที่ใช้ ${b(used.u)} <span style="opacity:.8">(${used.n} งวด${p.from === '2000-01-01' ? ' ล่าสุด' : ''})</span></div>
+      <div style="font-size:11.5px;color:#7a7468">ถ้าใช้ 30 วันล่าสุด ${b(r30.u)} · 90 วัน ${b(r90.u)}</div></div>`;
+  }).join('');
+  return `<div style="margin-top:8px">${btn}
+    <div style="margin-top:6px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff;font-size:12.5px">${rows}</div>
+    <div style="font-size:11px;color:#7a7468;margin-top:4px">บันทึกสูตรทุกครั้งที่เปลี่ยน (วันละ 1 สูตร — เปลี่ยนหลายครั้งในวันเดียวจะเก็บตัวสุดท้าย) · "ถ้าใช้" = คำนวณย้อนหลังด้วยสูตรนั้นช่วงล่าสุด · กลับไปใช้แล้วมีผลตั้งแต่วันนี้</div></div>`;
+}
 async function setBackup(leg, f, tag) {
   f = [...E.parseFormula(f)].join(','); if (!f) { toast('สูตรว่าง'); return false; }
   if (sameF(f, leg.formula)) { toast('เป็นสูตรเดียวกับสูตรจริง'); return false; }
@@ -699,6 +733,12 @@ function bindBackup(rerender) {
     if (await setBackup(leg, inp.value.toUpperCase().replace(/[^A-Z]/g, ','), 'เอง')) { toast('ตั้งสูตรสำรองแล้ว — นับผลตั้งแต่วันนี้'); rerender(); }
   });
   $$('[data-bkin]').forEach(i => i.onclick = (e) => e.stopPropagation());
+  $$('[data-fh]').forEach(bt => bt.onclick = (e) => { e.stopPropagation(); const k = bt.dataset.fh; S.fhOpen.has(k) ? S.fhOpen.delete(k) : S.fhOpen.add(k); rerender(); });
+  $$('[data-revert]').forEach(bt => bt.onclick = async (e) => {
+    e.stopPropagation(); const [id, mode] = bt.dataset.legkey.split('|'); const leg = legById(+id, mode); if (!leg) return;
+    if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = 'ยืนยันใช้สูตรนี้?'; bt.classList.add('pri'); return; }
+    if (await applyFormula(leg, bt.dataset.revert)) { RISK.clear(); toast(`กลับไปใช้ ${bt.dataset.revert} แล้ว (มีผลตั้งแต่วันนี้)`, 3000); rerender(); }
+  });
   $$('[data-bkdel]').forEach(bt => bt.onclick = async (e) => {
     e.stopPropagation(); if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = 'ยืนยันลบ?'; return; }
     if (await removeTrial(+bt.dataset.bkdel)) { toast('ลบสูตรสำรองแล้ว'); rerender(); }
@@ -774,6 +814,7 @@ function legCard(leg, e) {
         <button class="btn sm ${S.histOpen.has(leg.id) ? 'pri' : ''}" data-hist="${leg.id}">ผลย้อนหลัง</button>
       </div>
       ${backupBox(leg, S.date)}
+      ${formulaHistoryBox(leg)}
       <div class="row" style="margin-top:0">
       </div>
       <div id="hist-${leg.id}"></div>
