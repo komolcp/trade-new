@@ -780,7 +780,7 @@ function riskLine(r) {
   if (!r) return '';
   const hot = r.p >= 0.3;
   return `<div class="risk" style="font-size:11px;line-height:1.35;margin-top:2px;color:${hot ? '#b3261e' : '#7a7468'}">
-    โอกาสแพ้ <b>${pct(r.p)}</b> <span style="opacity:.75">${r.few ? `(สถิติมีแค่ ${r.n} งวด ใช้ตามจำนวนเลข)` : `(100 วัน แพ้ ${r.lose}/${r.n} งวด)`}</span>
+    โอกาสแพ้ <b>${pct(r.p)}</b> <span style="opacity:.75">${r.few ? `(สถิติมีแค่ ${r.n} งวด ใช้ตามจำนวนเลข)` : `(${r.lose}/${r.n} งวด)`}</span>
     ${r.few ? '' : ` · ตามเลขที่ซื้อวันนี้ ${pct(r.pNow)} <span style="opacity:.75">(ซื้อ ${Math.round((1 - r.pNow) * 100)}/100)</span>`}
     ${r.cn >= 5 ? ` · ${r.k ? `หลังผิด${r.streak > 3 ? ' ≥3' : ' ' + r.k} ติด` : 'หลังถูก'} เคยแพ้ต่อ ${pct(r.cond)} <span style="opacity:.75">(${r.cn})</span>` : ''}</div>`;
 }
