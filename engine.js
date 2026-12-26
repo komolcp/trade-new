@@ -297,3 +297,76 @@
   }
   Object.assign(api, { WN, optimize3, pick3, describe3, evalFormula3 });
 })(this);
+
+// ---------- วิเคราะห์ทุกสูตรพร้อมกัน (A–P + สูตรเพิ่มเองทั้งหมด) ----------
+// ข้ามเฉพาะแบบที่ให้ผลซ้ำกันแน่นอนทุกงวด: (1) ตัวอักษรที่เท่ากับหลายตัวรวมกัน เช่น U = J+L (2) คู่ที่ตัวหนึ่งครอบอีกตัว เช่น B อยู่ใน J
+(function (root) {
+  const api = typeof module !== 'undefined' ? module.exports : root.CutEngine;
+  function popcnt(x) { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; }
+  const bits = popcnt, CAP = 1 << 20;
+  function optimizeAll(draws, payout, letters = api.letters(), mode = 'rest', maxBuy = 0) {
+    const D = draws.filter(x => x.w), ND = D.length, NL = letters.length, CUT = mode === 'cut';
+    const lm = new Uint32Array(ND * NL * 4);
+    D.forEach((dr, t) => { for (let i = 0; i < NL; i++) for (const x of api.cutNumbers(new Set([letters[i]]), dr.h)) { const n = +x; lm[(t * NL + i) * 4 + (n >> 5)] |= (1 << (n & 31)) >>> 0; } });
+    const G = (t, i, k) => lm[(t * NL + i) * 4 + k];
+    const sub = (i, j) => { for (let t = 0; t < ND; t++) for (let k = 0; k < 4; k++) if (G(t, i, k) & ~G(t, j, k)) return false; return true; };   // i อยู่ใน j ทุกงวด
+    const SUB = Array.from({ length: NL }, (_, i) => Array.from({ length: NL }, (_, j) => i !== j && sub(i, j)));
+    // (1) ตัดตัวที่เท่ากับการรวมตัวอื่น
+    let keep = letters.map((_, i) => i); const same = [];
+    for (let z = NL - 1; z >= 0; z--) {
+      const inside = keep.filter(i => i !== z && SUB[i][z]); if (!inside.length) continue;
+      let eq = true; for (let t = 0; t < ND && eq; t++) for (let k = 0; k < 4; k++) { let u = 0; for (const i of inside) u |= G(t, i, k); if ((u >>> 0) !== G(t, z, k)) { eq = false; break; } }
+      if (eq) { keep = keep.filter(i => i !== z); same.push([letters[z], inside.filter(i => !inside.some(j => j !== i && SUB[i][j] && !(SUB[j][i] && j > i))).map(i => letters[i])]); }
+    }
+    // (2) แจกแจงเฉพาะชุดที่ไม่มีคู่ครอบกัน · ถ้ามากเกินกำลังเครื่อง ตัดสูตรเพิ่มเองที่ให้ผลแย่สุดออกทีละตัว
+    const gen = (K) => {
+      const n = K.length, con = K.map((a, i) => { let m = 0; K.forEach((b, j) => { if (i !== j && (SUB[a][b] || SUB[b][a])) m |= 1 << j; }); return m; });
+      let cap = 4096, C = new Uint32Array(cap), par = new Uint32Array(cap), lt = new Uint8Array(cap), N = 1;
+      for (let i = 0; i < n; i++) { const end = N; for (let c = 0; c < end; c++) { if (C[c] & con[i]) continue; if (N >= CAP) return null;
+        if (N === cap) { cap *= 2; const a = new Uint32Array(cap), b = new Uint32Array(cap), e = new Uint8Array(cap); a.set(C); b.set(par); e.set(lt); C = a; par = b; lt = e; }
+        C[N] = C[c] | (1 << i); par[N] = c; lt[N] = i; N++; } }
+      return { C, par, lt, N };
+    };
+    const skipped = []; let g = gen(keep);
+    while (!g) {
+      const cus = keep.filter(i => !api.BASE.includes(letters[i])); if (!cus.length) throw new Error('สูตรมากเกินไป');
+      const score = (i) => { let sz = 0, hit = 0; for (let t = 0; t < ND; t++) { for (let k = 0; k < 4; k++) sz += popcnt(G(t, i, k)); const r = +D[t].res; if (G(t, i, r >> 5) & (1 << (r & 31))) hit++; } return (CUT ? 1 : -1) * (hit * 98 - sz); };
+      const w = cus.sort((a, b) => score(a) - score(b))[0]; skipped.push(letters[w]); keep = keep.filter(i => i !== w); g = gen(keep);
+    }
+    const { C, par, lt, N } = g, LT = keep.map(i => letters[i]);
+    const P = [0, 1, 2].map(() => new Float64Array(N)), W = [0, 1, 2].map(() => new Uint16Array(N)), buy = new Float64Array(N), maxN = new Uint8Array(N), cur = new Uint16Array(N), maxL = new Uint16Array(N), cnt = [0, 0, 0];
+    const M0 = new Uint32Array(N), M1 = new Uint32Array(N), M2 = new Uint32Array(N), M3 = new Uint32Array(N), lw = new Uint32Array(keep.length * 4);
+    const [P0, P1, P2] = P, [W0, W1, W2] = W;
+    for (let t = 0; t < ND; t++) {
+      const dr = D[t], w = dr.w | 0, a = w & 1, b = w & 2, c4 = w & 4, r = +dr.res, rw = r >> 5, rb = (1 << (r & 31)) >>> 0, RM = rw === 0 ? M0 : rw === 1 ? M1 : rw === 2 ? M2 : M3;
+      if (a) cnt[0]++; if (b) cnt[1]++; if (c4) cnt[2]++;
+      keep.forEach((i, q) => { for (let k = 0; k < 4; k++) lw[q * 4 + k] = G(t, i, k); });
+      const X = [0, 0, 0, 0]; if (dr.x) for (const k of dr.x) { const n = +k; X[n >> 5] = (X[n >> 5] | (1 << (n & 31))) >>> 0; }
+      M0[0] = X[0]; M1[0] = X[1]; M2[0] = X[2]; M3[0] = X[3];
+      for (let c = 1; c < N; c++) {
+        const q = par[c], l = lt[c] * 4;
+        const n = popcnt(M0[c] = M0[q] | lw[l]) + popcnt(M1[c] = M1[q] | lw[l + 1]) + popcnt(M2[c] = M2[q] | lw[l + 2]) + popcnt(M3[c] = M3[q] | lw[l + 3]);
+        const inCut = (RM[c] & rb) !== 0, hit = CUT ? inCut : !inCut, bb = CUT ? n : 100 - n, u = hit ? payout - bb : -bb;
+        if (a) { P0[c] += u; if (hit) W0[c]++; }
+        if (b) { P1[c] += u; if (hit) W1[c]++; }
+        if (c4) { P2[c] += u; buy[c] += bb; if (n > maxN[c]) maxN[c] = n; if (hit) { W2[c]++; cur[c] = 0; } else { const s = ++cur[c]; if (s > maxL[c]) maxL[c] = s; } }
+      }
+    }
+    // เลือกสูตรเด่น: ผลเหมือนกันทุกช่วง → เก็บตัวที่สั้นที่สุด · CONS = อันดับแย่สุดใน 3 ช่วงดีที่สุด
+    const ok = []; for (let c = 1; c < N; c++) { if (maxBuy && (CUT ? (maxN[c] > maxBuy || maxN[c] === 0) : buy[c] / (cnt[2] || 1) > maxBuy)) continue; ok.push(c); }
+    const info = { tried: N - 1, same, skipped, letters: LT };
+    if (!ok.length) return { pick: null, info };
+    const B = (c) => bits(C[c]);
+    const idx = Uint32Array.from(ok).sort((x, y) => P0[y] - P0[x] || P1[y] - P1[x] || P2[y] - P2[x] || buy[x] - buy[y] || B(x) - B(y) || C[x] - C[y]);
+    let m = 0; const U = new Uint32Array(idx.length);
+    for (let i = 0; i < idx.length; i++) { const c = idx[i], q = i ? idx[i - 1] : 0; if (i && P0[c] === P0[q] && P1[c] === P1[q] && P2[c] === P2[q] && buy[c] === buy[q]) continue; U[m++] = c; }
+    const uniq = U.slice(0, m), worst = new Uint32Array(N), out = {};
+    const desc = (c) => ({ combo: C[c], formula: LT.filter((_, i) => C[c] & (1 << i)).join(','), p: P.map(x => x[c]), rate: W.map((x, i) => cnt[i] ? x[c] / cnt[i] : 0), n: cnt.slice(), avgBuy: cnt[2] ? buy[c] / cnt[2] : 0, maxN: maxN[c], maxL: maxL[c] });
+    api.WN.forEach((nm, k) => { const s = uniq.slice().sort((x, y) => P[k][y] - P[k][x] || B(x) - B(y) || C[x] - C[y]); out[nm] = desc(s[0]); for (let i = 0; i < m; i++) if (i > worst[s[i]]) worst[s[i]] = i; });
+    let bc = uniq[0], bs = Infinity, sum = -Infinity;
+    for (const c of uniq) { const q = P0[c] + P1[c] + P2[c]; if (worst[c] < bs || (worst[c] === bs && q > sum)) { bs = worst[c]; bc = c; sum = q; } }
+    out.CONS = desc(bc); out.CONS.worstRank = bs + 1; out.total = m;
+    return { pick: out, info };
+  }
+  Object.assign(api, { optimizeAll });
+})(this);
