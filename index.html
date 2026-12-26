@@ -1140,6 +1140,63 @@ async function removeTrial(id) {
   if (error) { toast('ลบไม่สำเร็จ: ' + errMsg(error), 4000); return false; }
   S.trials = S.trials.filter(t => t.id !== id); return true;
 }
+// ----- ผลย้อนหลังรายวันของสูตรแต่ละแบบ ตรวจกับผลที่ออกจริงทีละงวด -----
+const DV = { row: null, win: 1, view: 'day', open: null, only: false };
+function drawDaily(r, rows) {
+  const el = $('#dv'); if (!el) return;
+  $$('tr[data-dv]').forEach(tr => { const on = tr.dataset.dv === DV.row; $('.dvm', tr).textContent = on ? '▾' : '▸'; tr.style.outline = on ? '2px solid #0f3d2e' : ''; tr.style.outlineOffset = '-2px'; });
+  if (!DV.row) { el.innerHTML = ''; return; }
+  const T = DV.row, k = DV.win, win = [[r.aaa, addDays(r.aa, -1)], [r.aa, r.today], [r.a, r.today]][k];
+  const fOf = (x) => T === 'HIST' ? HIST : T === 'CUR' ? (x.leg.formula || '') : x.o.pick[T]?.formula || '';
+  // คำนวณใหม่ทีละงวดจากผลจริง (ไม่ได้ยกตัวเลขจากตัวแนะนำสูตรมา)
+  const L = rows.filter(x => fOf(x)).map(x => { const f = fOf(x), bt = backtestLeg(x.leg, f, win[0], win[1], T !== 'HIST'); return { x, f, bt, s: summarize(bt) }; });
+  const byDay = new Map();
+  L.forEach((q, i) => q.bt.forEach(y => { const g = byDay.get(y.d) || { d: y.d, u: 0, n: 0, w: 0, it: [] }; g.u += y.unit; g.n++; if (y.hit) g.w++; g.it.push([i, y]); byDay.set(y.d, g); }));
+  const days = [...byDay.values()].sort((a, b) => a.d.localeCompare(b.d)); let cum = 0; for (const g of days) { cum += g.u; g.cum = cum; }
+  const N = days.reduce((a, g) => a + g.n, 0), Wn = days.reduce((a, g) => a + g.w, 0), pos = days.filter(g => g.u > 0).length;
+  const worst = days.reduce((a, g) => !a || g.u < a.u ? g : a, null);
+  const b = (u) => `<b class="${cls(u)}" style="font-family:var(--mono)">${fmt(uv(u))}</b>`;
+  const dt = (d) => thDate(d, { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' });
+  const sm = 'font-size:11.5px;color:#7a7468', cut = r.mode === 'cut';
+  const fAt = (q, d) => q.f === HIST ? formulaOn(q.x.leg, d) : q.f;
+  const val = (q, d) => { const v = resultOn(q.x.leg.lottery_id, d); return v ? (q.x.leg.side === 'บน' ? show3(v.t, v.t3) : v.b) : '–'; };
+  const mark = (h) => h ? '<b class="pos">✓ ถูก</b>' : '<b class="neg">✗ ผิด</b>';
+  const line = (left, y, q) => `<div class="row" style="justify-content:space-between;gap:8px;padding:5px 0;border-top:1px dashed var(--line);flex-wrap:nowrap">
+    <div style="min-width:0"><div style="font-size:13px">${left}</div><div style="${sm};font-family:var(--mono);overflow-wrap:anywhere">${esc(fAt(q, y.d))}</div></div>
+    <div style="text-align:right;white-space:nowrap;font-size:12.5px"><div>ออก <b style="font-family:var(--mono)">${val(q, y.d)}</b> ${mark(y.hit)} ${b(y.unit)}</div><div style="${sm}">${cut ? `ซื้อ ${y.n}` : `ตัด ${y.n} · ซื้อ ${100 - y.n}`}</div></div></div>`;
+  const head = (key, on, title, sub, right) => `<div data-dvo="${key}" style="cursor:pointer;padding:8px 4px;border-top:1px solid var(--line);${on ? 'background:#f6f3ec' : ''}"><div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px">
+    <div style="min-width:0"><span class="muted">${on ? '▾' : '▸'}</span> ${title}<div style="${sm}">${sub}</div></div><div style="text-align:right;white-space:nowrap">${right}</div></div></div>`;
+  let body = '';
+  if (DV.view === 'day') {
+    body = [...days].reverse().filter(g => !DV.only || g.u < 0).map(g => { const on = DV.open === g.d;
+      return head(g.d, on, `<b style="font-size:13.5px">${dt(g.d)}</b>`, `${g.n} ขา · ถูก ${g.w} · ผิด ${g.n - g.w}`, `${b(g.u)}<div style="${sm}">สะสม ${b(g.cum)}</div>`)
+        + (on ? `<div style="padding:0 4px 8px 18px">${g.it.sort((p, q) => (L[p[0]].x.lot.draw_time || '99').localeCompare(L[q[0]].x.lot.draw_time || '99')).map(([i, y]) => { const q = L[i]; return line(`<span class="muted" style="font-family:var(--mono);font-size:11.5px">${tm(q.x.lot)}</span> ${esc(q.x.lot.name)} <b>${q.x.leg.side}</b>`, y, q); }).join('')}</div>` : ''); }).join('');
+  } else {
+    body = L.map((q, i) => ({ q, i })).filter(o => !DV.only || o.q.s.unit < 0).sort((p, q) => q.q.s.unit - p.q.s.unit).map(({ q, i }) => { const key = 'L' + i, on = DV.open === key;
+      return head(key, on, `<b style="font-size:13.5px">${esc(q.x.lot.name)}</b> <span class="chip">${q.x.leg.side}</span>`, `<span style="font-family:var(--mono);overflow-wrap:anywhere">${q.f === HIST ? 'ตามประวัติสูตร' : esc(q.f)}</span><br>${q.s.plays} งวด · ถูก ${q.s.wins} · ผิด ${q.s.plays - q.s.wins} · ผิดติดสูงสุด ${q.s.maxL}`, b(q.s.unit))
+        + (on ? `<div style="padding:0 4px 8px 18px">${[...q.bt].reverse().map(y => line(dt(y.d), y, q)).join('')}</div>` : ''); }).join('');
+  }
+  // สูตร AA (ภายใน AAA) เลือกจากข้อมูลก่อนช่วง A → ช่วง A เป็นข้อมูลที่สูตรไม่เคยเห็น
+  const note = T === 'AAA' && k === 1 ? '<span class="pos">✓ ช่วงนี้ไม่ได้ใช้เลือกสูตร และอยู่หลังช่วงที่ใช้เลือก — ใกล้เคียงการใช้จริงที่สุด</span>'
+    : T === 'AA' && k === 0 ? 'ช่วงนี้ไม่ได้ใช้เลือกสูตร แต่เป็นช่วงก่อนหน้า'
+    : T === 'HIST' ? 'วันก่อนเริ่มเก็บประวัติสูตร ใช้สูตรเก่าสุดที่บันทึกไว้คิดแทน จึงไม่ใช่เงินที่ได้จริงทั้งหมด · รวมเลขตัดเพิ่มเอง'
+    : T === 'CUR' ? 'สมมติว่าใช้สูตรปัจจุบันตลอดช่วง ไม่ใช่เงินที่ได้จริง' : '<span class="warn">⚠ สูตรถูกเลือกโดยเห็นผลช่วงนี้แล้ว (ทั้งหมดหรือบางส่วน) กำไรจึงดูดีเกินจริง</span>';
+  el.innerHTML = `<div class="card" style="padding:10px;scroll-margin-top:60px">
+    <div class="row" style="justify-content:space-between"><div>${T === 'HIST' ? '<b>เทรดจริง</b>' : T === 'CUR' ? '<b>สูตรจริงปัจจุบัน</b>' : tagChip(T)} <b>ผลรายวันย้อนหลัง</b></div><button class="btn sm ghost" id="dvx">✕ ปิด</button></div>
+    <div class="row" style="margin-top:8px;gap:6px">
+      <div class="seg" id="dvw">${WORD.map(i => `<button data-w="${i}" class="${i === k ? 'on' : ''}">ช่วง ${WLBL[i]}</button>`).join('')}</div>
+      <div class="seg" id="dvv"><button data-v="day" class="${DV.view === 'day' ? 'on' : ''}">รายวัน (${days.length})</button><button data-v="leg" class="${DV.view === 'leg' ? 'on' : ''}">รายขา (${L.length})</button></div>
+      <label class="small"><input type="checkbox" id="dvo" ${DV.only ? 'checked' : ''}> เฉพาะที่ติดลบ</label></div>
+    <div style="margin-top:8px;font-size:13px">รวม ${b(cum)} · ถูก ${Wn}/${N} งวด (${N ? Math.round(Wn / N * 100) : 0}%) · วันที่กำไร ${pos}/${days.length}${worst ? ` · แย่สุด ${dt(worst.d)} ${b(worst.u)}` : ''}</div>
+    <div style="font-size:11.5px;color:#7a7468;margin:3px 0 6px">${note}</div>
+    <div style="max-height:65vh;overflow:auto" id="dvl">${body || '<p class="muted">ไม่มีรายการ</p>'}</div></div>`;
+  const again = (keep) => { const y = keep ? $('#dvl').scrollTop : 0; drawDaily(r, rows); const l = $('#dvl'); if (l) l.scrollTop = y; };
+  $('#dvx').onclick = () => { DV.row = null; again(); };
+  $$('#dvw button').forEach(x => x.onclick = () => { DV.win = +x.dataset.w; DV.open = null; again(); });
+  $$('#dvv button').forEach(x => x.onclick = () => { DV.view = x.dataset.v; DV.open = null; again(); });
+  $('#dvo').onchange = (e) => { DV.only = e.target.checked; DV.open = null; again(); };
+  $$('[data-dvo]').forEach(x => x.onclick = () => { DV.open = DV.open === x.dataset.dvo ? null : x.dataset.dvo; again(true); });
+}
 async function viewOptimize() {
   if (!S.isAdmin) OPT.mode = 'rest';
   const r = OPT.res && OPT.res.mode === OPT.mode ? OPT.res : null;
@@ -1184,12 +1241,14 @@ async function viewOptimize() {
       <div class="tbl" style="max-height:none"><table>
         <thead><tr><th style="text-align:left">ผลรวม</th><th>A</th><th>AA</th><th>AAA</th><th></th></tr></thead>
         <tbody>
-          <tr style="background:#f6f3ec"><td style="text-align:left">เทรดจริง <span class="muted" style="font-size:11px">(สูตรตามวันนั้น + ตัดเพิ่มเอง)</span></td>${WORD.map(k => `<td>${b(realP[k])}</td>`).join('')}<td></td></tr>
-          <tr><td style="text-align:left">สูตรจริงปัจจุบัน <span class="muted" style="font-size:11px">(ถ้าใช้สูตรนี้ตลอดช่วง)</span></td>${WORD.map(k => `<td>${b(sumP(x => x.o.cur, k))}</td>`).join('')}<td></td></tr>
-          ${TAGS.map(([t]) => `<tr><td style="text-align:left">${tagChip(t)}</td>${WORD.map(k => `<td>${b(sumP(x => x.o.pick[t], k))}</td>`).join('')}
+          <tr data-dv="HIST" style="background:#f6f3ec"><td style="text-align:left"><span class="dvm">▸</span> เทรดจริง <span class="muted" style="font-size:11px">(สูตรตามวันนั้น + ตัดเพิ่มเอง)</span></td>${WORD.map(k => `<td data-dvw="${k}">${b(realP[k])}</td>`).join('')}<td></td></tr>
+          <tr data-dv="CUR"><td style="text-align:left"><span class="dvm">▸</span> สูตรจริงปัจจุบัน <span class="muted" style="font-size:11px">(ถ้าใช้สูตรนี้ตลอดช่วง)</span></td>${WORD.map(k => `<td data-dvw="${k}">${b(sumP(x => x.o.cur, k))}</td>`).join('')}<td></td></tr>
+          ${TAGS.map(([t]) => `<tr data-dv="${t}"><td style="text-align:left"><span class="dvm">▸</span> ${tagChip(t)}</td>${WORD.map(k => `<td data-dvw="${k}">${b(sumP(x => x.o.pick[t], k))}</td>`).join('')}
             <td><button class="btn sm" data-trialall="${t}">ตั้ง ${tagLabel(t)} เป็นสำรองทุกขา</button></td></tr>`).join('')}
         </tbody></table></div>
+      <p class="hint" style="margin:6px 2px 0;font-size:11.5px">กดแถวไหนก็ได้เพื่อดูผลย้อนหลังรายวันเทียบกับผลที่ออกจริง</p>
     </div>
+    <div id="dv"></div>
     ${rows.map(x => {
       const cands = [];
       for (const [t] of TAGS) { const c = x.o.pick[t]; if (!c) continue; const same = cands.find(y => sameF(y.formula, c.formula)); if (same) same.tags.push(t); else cands.push({ ...c, tags: [t] }); }
@@ -1228,6 +1287,16 @@ async function viewOptimize() {
     } catch (err) { toast('วิเคราะห์ไม่สำเร็จ: ' + errMsg(err), 4000); }
     OPT.busy = false; setSync(''); viewOptimize();
   };
+  if (r) {
+    const draw = () => drawDaily(r, rows);
+    $$('tr[data-dv]').forEach(tr => { tr.style.cursor = 'pointer'; tr.onclick = (e) => {
+      if (e.target.closest('button')) return;
+      const t = tr.dataset.dv, cell = e.target.closest('[data-dvw]'), own = { AAA: 0, AA: 1, A: 2 }[t] ?? 1, w = cell ? +cell.dataset.dvw : own;
+      DV.row = DV.row === t && (!cell || DV.win === w) ? null : t; DV.win = w; DV.open = null; draw();
+      if (DV.row) $('#dv').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }; });
+    draw();
+  }
   const legOf = (bt) => legs.find(l => l.id === +bt.closest('[data-leg]').dataset.leg);
   $$('[data-trial]').forEach(bt => bt.onclick = async () => {
     if (await addTrial(legOf(bt), bt.dataset.trial, bt.dataset.tag)) { toast(`ตั้ง ${bt.dataset.trial} เป็นสูตรสำรอง — นับผลตั้งแต่วันนี้ (แทนสำรองเดิม)`); viewOptimize(); }
