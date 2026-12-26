@@ -1580,7 +1580,7 @@ async function viewSetup() {
     <div class="card" id="cfCard">${customFormulasCard()}</div>
     <div class="card">
       <h2>สูตรของแต่ละขา</h2>
-      <p class="hint" style="margin-top:0">${E.letters().map(k => `<b>${k}</b> ${esc(E.describe(k))}`).join(' · ')}<br>a = ผลงวดก่อนของขานั้น · b = ผลงวดก่อนของอีกขา · ตัวเลขด้านขวา = กำไรย้อนหลัง 90 วันของสูตรที่เลือก (บาท)</p>
+      <p class="hint" style="margin-top:0">${E.letters().map(k => `<b>${k}</b> ${esc(E.describe(k))}`).join(' · ')}<br>a = ผลงวดก่อนของขานั้น · b = ผลงวดก่อนของอีกขา · ตัวเลขใต้สูตร = กำไรย้อนหลัง 30 และ 90 วันของสูตรที่เลือก (บาท)</p>
       <div class="row" style="margin-bottom:6px">
         <input type="text" id="q" placeholder="ค้นหาตลาด" value="${esc(SU.q)}" style="flex:1;min-width:140px">
         <div class="seg"><button data-t="0" class="${SU.tradeOnly ? '' : 'on'}">ทุกขา</button><button data-t="1" class="${SU.tradeOnly ? 'on' : ''}">ที่เทรด</button></div>
