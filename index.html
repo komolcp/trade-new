@@ -299,7 +299,7 @@ async function loadBase() {
   S.formulas = uf.data; E.setCustom(uf.data);
   const ex = await sb.from('extra_cuts').select('leg_id,draw_date,nums').eq('user_id', S.user.id).gte('draw_date', addDays(todayBKK(), -400));
   S.extra = new Map(); if (!ex.error) for (const r of ex.data) if (r.nums?.length) S.extra.set(r.leg_id + '|' + r.draw_date, new Set(r.nums));
-  S.trials = []; await loadTrials(); LAST_SYNC = Date.now();
+  S.trials = []; await loadTrials(); await loadSets(); LAST_SYNC = Date.now();
   const from = addDays(todayBKK(), -60);
   const rows = await fetchAllPages(from, null);
   S.byLot = new Map(); putResults(rows); S.loadedFrom = from; S.fullLoaded = false;
@@ -638,7 +638,7 @@ async function refreshShared() {
   if (OPT.busy || document.activeElement?.matches('input,textarea,select')) return;
   LAST_SYNC = Date.now();
   try {
-    await reloadLegs(); await loadTrials();
+    await reloadLegs(); await loadTrials(); await loadSets();
     const v = (location.hash || '#today').slice(1);
     if (v === 'today' || v === '' || (v === 'stats' && ['trial', 'sum', 'legs'].includes(ST.view))) { const y = scrollY; await (views[v] || viewToday)(); scrollTo(0, y); }
   } catch (e) { console.warn('refresh', e); }
@@ -1025,7 +1025,7 @@ function parsePasted(text, fallbackDate) {
 const ST = { range: store.get('tn_range', '90'), scope: store.get('tn_scope', 'trade'), sort: 'profit', dir: -1, month: null,
   view: store.get('tn_sview', 'sum'), ym: null, year: null, unit: store.get('tn_unit', 'u') };
 function statsNav() {
-  const v = [['sum', 'ภาพรวม'], ['legs', 'รายขา × วัน'], ['cal', 'ปฏิทินปี'], ['opt', 'แนะนำสูตร'], ['trial', `สำรอง${S.trials?.length ? ' (' + S.trials.length + ')' : ''}`], ['extra', '✂ ตัดเพิ่มเอง']];
+  const v = [['sum', 'ภาพรวม'], ['legs', 'รายขา × วัน'], ['cal', 'ปฏิทินปี'], ['opt', 'แนะนำสูตร'], ['trial', `สำรอง${S.trials?.length ? ' (' + S.trials.length + ')' : ''}`], ['sets', `ชุดสูตร${S.sets?.length ? ' (' + S.sets.length + ')' : ''}`], ['extra', '✂ ตัดเพิ่มเอง']];
   return `<div class="seg" id="sv" style="margin-bottom:10px;flex-wrap:wrap">${v.map(([k, t]) => `<button data-v="${k}" class="${ST.view === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
 }
 function bindStatsNav() {
@@ -1050,6 +1050,7 @@ async function viewStats() {
   if (ST.view === 'cal') return viewCalendar();
   if (ST.view === 'opt') return viewOptimize();
   if (ST.view === 'trial') return viewTrials();
+  if (ST.view === 'sets') return viewSets();
   if (ST.view === 'extra') return viewExtraStats();
   return viewSummary();
 }
@@ -1352,6 +1353,100 @@ async function viewTrials() {
   bindStatsNav();
   $$('#trs button').forEach(bt => bt.onclick = () => { TR.sort = bt.dataset.s; store.set('tn_trsort', TR.sort); viewTrials(); });
   bindBackup(viewTrials);
+}
+
+// ----- ชุดสูตร: เก็บสูตรทั้งโพยไว้เป็นชุด มีชื่อ เทียบผลตั้งแต่วันที่เริ่มนับ และกลับมาใช้ได้ทั้งชุด -----
+const FS = { open: null, tab: 'leg' };
+async function loadSets() {
+  const q = await sb.from('formula_sets').select('*').eq('user_id', S.user.id).order('created_at');
+  S.setsErr = q.error ? errMsg(q.error) : null; if (!q.error || !S.sets) S.sets = q.error ? [] : q.data;
+}
+const setLegs = (set) => set.items.map(it => ({ it, leg: S.legs.find(l => l.lottery_id === it.lottery_id && l.side === it.side) })).filter(x => x.leg);
+// สูตรเพิ่มเอง (Q–Z) ที่ถูกแก้หรือลบหลังบันทึกชุด → ผลของชุดจะไม่เหมือนตอนบันทึก
+function setChanged(set) {
+  const used = new Set(set.items.flatMap(it => [...E.parseFormula(it.formula)])), norm = (d) => JSON.stringify(Object.keys(d || {}).sort().map(k => [k, String(d[k])]));
+  return (set.formulas || []).filter(f => used.has(f.code)).filter(f => { const c = (S.formulas || []).find(x => x.code === f.code); return !c || norm(c.def) !== norm(f.def); }).map(f => f.code);
+}
+async function saveSet(name, legs, keepAll = false) {
+  const items = legs.filter(l => keepAll || l.formula).map(l => ({ lottery_id: l.lottery_id, side: l.side, formula: l.formula || '', slip: l.slip || 1, ...(l.trade ? {} : { trade: false }) }));
+  if (!items.length) { toast('ไม่มีขาที่มีสูตรในโพยที่เลือก'); return null; }
+  const row = { user_id: S.user.id, name, items, formulas: (S.formulas || []).map(f => ({ code: f.code, name: f.name, def: f.def })), started: addDays(todayBKK(), 1) };
+  const { data, error } = await sb.from('formula_sets').insert(row).select().single();
+  if (error) { toast(error.code === '23505' ? `มีชุดชื่อ "${name}" อยู่แล้ว ใช้ชื่ออื่น` : 'บันทึกชุดไม่สำเร็จ: ' + errMsg(error), 4500); return null; }
+  S.sets.push(data); return data;
+}
+async function applySet(set) {
+  const L = setLegs(set), t = new Date(), hm = [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, '0')).join(':');
+  const on = (it) => it.trade !== false;   // ชุดสำรองจำด้วยว่าขาไหนไม่ได้เทรด
+  const diff = L.filter(({ it, leg }) => !sameF(it.formula, leg.formula) || !!leg.trade !== on(it) || (leg.slip || 1) !== it.slip);
+  if (!diff.length) { toast('โพยตอนนี้ใช้สูตรชุดนี้อยู่แล้ว'); return false; }
+  // เก็บสูตรที่ใช้อยู่ก่อน เผื่อต้องการย้อนกลับ
+  const bk = await saveSet(`ก่อนใช้ ${set.name.startsWith('ก่อนใช้ ') ? 'ชุดย้อนกลับ' : set.name} (${thDate(todayBKK(), { day: 'numeric', month: 'short' })} ${hm})`, L.map(x => x.leg), true); if (!bk) return false;
+  let n = 0;
+  for (const { it, leg } of diff) {
+    if (!sameF(it.formula, leg.formula) && !(await applyFormula(leg, it.formula))) { toast(`เปลี่ยนได้ ${n}/${diff.length} ขา แล้วหยุด — กดใช้ชุดนี้อีกครั้งเพื่อทำต่อ`, 5000); return true; }
+    if (!!leg.trade !== on(it) || (leg.slip || 1) !== it.slip) {
+      const { error } = await sb.from('legs').update({ trade: on(it), slip: it.slip, updated_at: new Date().toISOString() }).eq('id', leg.id);
+      if (error) { toast(`ย้ายโพยไม่สำเร็จ (${n}/${diff.length} ขา): ` + errMsg(error), 5000); return true; }
+      leg.trade = on(it); leg.slip = it.slip;
+    }
+    n++;
+  }
+  toast(`ใช้ชุด ${set.name} แล้ว ${n} ขา · สูตรก่อนหน้าเก็บเป็นอีกชุด`, 4000); return true;
+}
+async function viewSets() {
+  const today = todayBKK(), sets = S.sets || [], from90 = addDays(today, -89), from30 = addDays(today, -29);
+  await needFrom(addDays(sets.reduce((a, x) => x.started < a ? x.started : a, from90), -30));
+  const b = (u) => `<b class="${cls(u)}" style="font-family:var(--mono)">${fmt(uv(u))}</b>`, sm = 'font-size:11.5px;color:#7a7468';
+  const dd = (d) => thDate(d, { day: 'numeric', month: 'short', year: '2-digit' });
+  const calc = sets.map(set => {
+    const L = setLegs(set).map(({ it, leg }) => { const bt = backtestLeg(leg, it.formula, set.started < from90 ? set.started : from90, today, true);
+      const cut = (a) => summarize(bt.filter(y => y.d >= a)); return { it, leg, lot: lotOf(leg.lottery_id), bt, f: cut(set.started), p30: cut(from30), p90: cut(from90), real: summarize(backtestLeg(leg, HIST, set.started, today, true)) }; });
+    const add = (k) => L.reduce((a, x) => ({ unit: a.unit + x[k].unit, plays: a.plays + x[k].plays, wins: a.wins + x[k].wins }), { unit: 0, plays: 0, wins: 0 });
+    return { set, L, f: add('f'), p30: add('p30'), p90: add('p90'), real: add('real'), same: L.filter(x => sameF(x.it.formula, x.leg.formula)).length, bad: setChanged(set) };
+  });
+  const detail = (c) => {
+    if (FS.tab === 'day') {
+      const m = new Map(); for (const x of c.L) for (const y of x.bt) if (y.d >= c.set.started) { const g = m.get(y.d) || { d: y.d, u: 0, n: 0, w: 0 }; g.u += y.unit; g.n++; if (y.hit) g.w++; m.set(y.d, g); }
+      const days = [...m.values()].sort((p, q) => p.d.localeCompare(q.d)); let cum = 0; days.forEach(g => { cum += g.u; g.cum = cum; });
+      return days.reverse().map(g => `<div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px dashed var(--line)"><span style="font-size:13px">${dd(g.d)} <span style="${sm}">ถูก ${g.w}/${g.n}</span></span><span>${b(g.u)} <span style="${sm}">สะสม</span> ${b(g.cum)}</span></div>`).join('') || `<p class="muted small">ยังไม่มีผล เริ่มนับ ${dd(c.set.started)}</p>`;
+    }
+    return [...c.L].sort((p, q) => (p.lot.draw_time || '99').localeCompare(q.lot.draw_time || '99')).map(x => `<div style="padding:6px 0;border-top:1px dashed var(--line)">
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><span style="font-size:13px"><span class="muted" style="font-family:var(--mono);font-size:11.5px">${tm(x.lot)}</span> ${esc(x.lot.name)} <b>${x.leg.side}</b></span><span style="white-space:nowrap">${x.f.plays ? b(x.f.unit) : `<span style="${sm}">รอผล</span>`}</span></div>
+      <div style="${sm};font-family:var(--mono);overflow-wrap:anywhere">${esc(x.it.formula)}${sameF(x.it.formula, x.leg.formula) ? '' : ` <span class="warn">≠ ตอนนี้ ${esc(x.leg.formula || '—')}</span>`}</div>
+      <div style="${sm}">ย้อนหลัง 30 วัน ${b(x.p30.unit)} · 90 วัน ${b(x.p90.unit)}</div></div>`).join('');
+  };
+  $('#app').innerHTML = `
+    ${statsNav()}
+    ${S.setsErr ? `<div class="card neg">ยังใช้ชุดสูตรไม่ได้ — ต้องรันไฟล์ SQL ของชุดสูตรใน Supabase ก่อน<div style="font-size:11.5px">${esc(S.setsErr)}</div></div>` : ''}
+    <div class="card"><div class="row" style="justify-content:space-between"><b>บันทึกสูตรที่ใช้อยู่เป็นชุด</b>${unitSeg()}</div>
+      <div class="row" style="margin-top:8px"><input type="text" id="fsn" placeholder="ชื่อชุด เช่น Max2" maxlength="40" style="flex:1;min-width:130px">
+        <select id="fss">${[1, 2, 3].map(i => `<option value="${i}">${esc(slipName(i))} (${S.legs.filter(l => l.trade && (l.slip || 1) === i).length} ขา)</option>`).join('')}<option value="0">ทุกโพย</option></select>
+        <button class="btn pri" id="fsb">บันทึกชุด</button></div>
+      <p class="hint" style="margin:8px 0 0">ชุดที่บันทึกจะไม่เปลี่ยนตามการแก้สูตรภายหลัง · เริ่มนับผลวันถัดไป (ไม่รวมเลขตัดเพิ่มเอง) · ย้อนหลังคือ "ถ้าใช้สูตรชุดนี้" ไม่ใช่เงินที่ได้จริง</p></div>
+    ${calc.map(c => { const on = FS.open === c.set.id, wait = !c.f.plays; return `<div class="card" style="padding:12px" data-set="${c.set.id}">
+      <div class="row" style="justify-content:space-between"><div><b style="font-size:17px">${esc(c.set.name)}</b> <span class="chip">${c.L.length} ขา</span>${c.L.length && c.same === c.L.length ? ' <span class="chip" style="background:#e6f4ea;color:#1e6b34">ใช้อยู่</span>' : ` <span style="${sm}">ตรงกับสูตรตอนนี้ ${c.same}/${c.L.length} ขา</span>`}</div></div>
+      <div style="margin-top:6px"><span class="small">ผลตั้งแต่ ${dd(c.set.started)}:</span> ${wait ? '<span class="muted small">ยังไม่มีผล</span>' : `<span style="font-size:18px">${b(c.f.unit)}</span> <span style="${sm}">ถูก ${c.f.wins}/${c.f.plays} งวด · ขาเดียวกันที่เทรดอยู่ ${b(c.real.unit)}</span>`}</div>
+      <div style="${sm};margin-top:3px">ย้อนหลัง (ถ้าใช้ชุดนี้) 30 วัน ${b(c.p30.unit)} · 90 วัน ${b(c.p90.unit)}</div>
+      ${c.bad.length ? `<div class="warn" style="font-size:12px;margin-top:4px">⚠ สูตรเพิ่มเอง ${c.bad.join(', ')} ถูกแก้หรือลบหลังบันทึกชุดนี้ ผลที่แสดงจึงไม่ตรงกับตอนบันทึก</div>` : ''}
+      ${c.L.length < c.set.items.length ? `<div class="warn" style="font-size:12px;margin-top:4px">⚠ ไม่พบ ${c.set.items.length - c.L.length} ขาในบัญชีนี้</div>` : ''}
+      <div class="row" style="margin-top:8px;gap:6px"><button class="btn sm ${on ? 'pri' : ''}" data-fso>${on ? 'ซ่อนรายละเอียด' : 'ดูรายละเอียด'}</button><button class="btn sm" data-fsa>↩ ใช้ชุดนี้</button><button class="btn sm ghost" data-fsd>ลบ</button></div>
+      ${on ? `<div class="seg" style="margin-top:10px">${[['leg', 'รายขา'], ['day', 'รายวัน']].map(([k, t]) => `<button data-fst="${k}" class="${FS.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div><div style="margin-top:6px;max-height:60vh;overflow:auto">${detail(c)}</div>` : ''}</div>`; }).join('') || (S.setsErr ? '' : '<div class="card muted">ยังไม่มีชุดสูตร</div>')}`;
+  bindStatsNav();
+  const again = async () => { const y = scrollY; await viewSets(); scrollTo(0, y); };
+  $('#fsb').onclick = async () => {
+    const n = $('#fsn').value.trim(), sl = +$('#fss').value; if (!n) return toast('ใส่ชื่อชุดก่อน');
+    $('#fsb').disabled = true; const ok = await saveSet(n, S.legs.filter(l => l.trade && (!sl || (l.slip || 1) === sl)));
+    if (ok) { toast(`บันทึกชุด ${n} แล้ว ${ok.items.length} ขา`); again(); } else $('#fsb').disabled = false;
+  };
+  const setOf = (el) => S.sets.find(x => x.id === +el.closest('[data-set]').dataset.set);
+  const sure = (bt, t) => { if (bt.dataset.sure) return true; bt.dataset.sure = 1; bt.textContent = t; bt.classList.add('pri'); return false; };
+  $$('[data-fso]').forEach(bt => bt.onclick = () => { const id = setOf(bt).id; FS.open = FS.open === id ? null : id; again(); });
+  $$('[data-fst]').forEach(bt => bt.onclick = () => { FS.tab = bt.dataset.fst; again(); });
+  $$('[data-fsa]').forEach(bt => bt.onclick = async () => { const set = setOf(bt), n = setLegs(set).filter(({ it, leg }) => !sameF(it.formula, leg.formula)).length;
+    if (!sure(bt, `ยืนยันเปลี่ยนสูตร ${n} ขา?`)) return; bt.disabled = true; await applySet(set); RISK.clear(); again(); });
+  $$('[data-fsd]').forEach(bt => bt.onclick = async () => { const set = setOf(bt); if (!sure(bt, 'ยืนยันลบชุดนี้?')) return;
+    const { error } = await sb.from('formula_sets').delete().eq('id', set.id); if (error) return toast('ลบไม่สำเร็จ: ' + errMsg(error), 4000); S.sets = S.sets.filter(x => x !== set); toast('ลบชุดแล้ว'); again(); });
 }
 
 // ----- สถิติเลขที่ตัดเพิ่มเอง: ช่วยหรือทำให้เสีย -----
