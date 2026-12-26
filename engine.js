@@ -35,6 +35,7 @@
     door_t: '19 ประตู หลักสิบ',
     door_u: '19 ประตู หลักหน่วย',
     sum: 'เลขที่ผลรวมหลักเท่ากัน',
+    pair: 'จับคู่ทุกหลักของ a และ b',
     fixed: 'ชุดเลขคงที่',
   };
   let CUSTOM = [];
@@ -57,6 +58,7 @@
     if (d.op === 'fixed') return 'ชุดเลข ' + (d.nums || '');
     const src = SOURCES[d.src] || 'a', back = +d.back || 1;
     const when = back === 1 ? '' : ` ย้อนหลัง ${back} งวด`;
+    if (d.op === 'pair') return OPS.pair + when;
     return `${OPS[d.op]}${d.op === 'pm' ? ' (' + (+d.n || 1) + ')' : ''} ของ ${src}${when}`;
   }
   function describe(k) {
@@ -82,6 +84,7 @@
       case 'back_u': for (let j = 0; j < 10; j++) S.add(j + u); break;
       case 'door_t': for (let j = 0; j < 10; j++) { S.add(t + j); S.add(j + t); } break;
       case 'door_u': for (let j = 0; j < 10; j++) { S.add(u + j); S.add(j + u); } break;
+      case 'pair': { const g = [...new Set(h[0] + h[1])]; for (const p of g) for (const q of g) S.add(p + q); break; }   // หลักทั้ง 4 ของ a,b จับคู่กันทุกแบบ (รวมเบิ้ลของหลักนั้น)
       case 'sum': { const s = (+t + +u) % 10; for (let i = 0; i < 100; i++) if ((Math.floor(i / 10) + i % 10) % 10 === s) S.add(pad(i)); break; }
     }
   }

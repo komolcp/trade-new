@@ -2057,12 +2057,15 @@ function customFormulasCard() {
   const list = S.formulas || [], free = E.CUSTOM_CODES.filter(c => !list.some(f => f.code === c));
   const opt = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${String(v) === k ? 'selected' : ''}>${t}</option>`).join('');
   const prev = cfPreview(CF);
+  const nd = (x) => normDef(x.op === 'pair' ? { op: 'pair', back: +x.back || 1 } : x), ideas = CF_IDEAS.filter(x => !list.some(f => nd(f.def) === nd(x.def)));
   return `<h2>สูตรที่เพิ่มเอง</h2>
     <p class="hint" style="margin-top:0">สร้างสูตรใหม่เป็นตัวอักษร Q–Z แล้วไปกดเลือกใช้ในแต่ละขาได้เหมือนสูตร A–P (สูตรของใครของมัน)</p>
     ${list.length ? `<div class="tbl" style="max-height:none;margin-bottom:10px"><table><tbody>${list.map(f => `<tr>
       <td style="text-align:left;width:40px"><span class="lt on cu">${f.code}</span></td>
-      <td style="text-align:left;white-space:normal"><b>${esc(f.name || '')}</b><br><span class="small muted">${esc(E.describeDef(f.def))}</span></td>
+      <td style="text-align:left;white-space:normal">${CF.ren === f.code ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" id="cfRn" maxlength="60" value="${esc(f.name || '')}" style="flex:1;min-width:0"><button class="btn sm pri" id="cfRs">บันทึก</button></div>` : `<b>${esc(f.name || '(ยังไม่มีชื่อ)')}</b> <button class="btn sm ghost" data-cfrn="${f.code}" title="แก้ชื่อ" aria-label="แก้ชื่อสูตร ${f.code}">✎</button>`}<br><span class="small muted">${esc(E.describeDef(f.def))}</span></td>
       <td><button class="btn sm ghost" data-cfdel="${f.code}">ลบ</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${ideas.length ? `<div style="border:1px dashed #6d3fb0;border-radius:10px;padding:10px;margin-bottom:10px"><b>สูตรที่เสนอ</b> <span style="font-size:11.5px;color:#7a7468">ตรวจกับผลจริงทุกตลาด 1 ปีถึง 30 ต.ค. 69</span>
+      ${ideas.map(x => `<div class="row" style="justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:nowrap"><div style="min-width:0"><b>${x.name}</b><div style="font-size:12px;color:#7a7468">${x.note}</div></div><button class="btn sm pri" data-cfidea="${CF_IDEAS.indexOf(x)}" ${free.length ? '' : 'disabled'} style="white-space:nowrap">เพิ่ม${free.length ? ' ' + free[0] : ''}</button></div>`).join('')}</div>` : ''}
     ${free.length ? `<div style="background:#f6f3ec;border-radius:10px;padding:10px">
       <div class="row">
         <b>เพิ่มสูตร ${free[0]}</b>
@@ -2071,7 +2074,7 @@ function customFormulasCard() {
       <div class="row" style="margin-top:8px">
         <label class="small">วิธี <select id="cfOp">${opt(E.OPS, CF.op)}</select></label>
         ${CF.op === 'fixed' ? `<input type="text" id="cfNums" placeholder="เช่น 00,11,22,99" value="${esc(CF.nums)}" style="flex:1;min-width:160px">` : `
-        <label class="small">ของ <select id="cfSrc">${opt(E.SOURCES, CF.src)}</select></label>
+        ${CF.op === 'pair' ? '' : `<label class="small">ของ <select id="cfSrc">${opt(E.SOURCES, CF.src)}</select></label>`}
         <label class="small">งวด <select id="cfBack">${opt(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [String(i + 1), i ? `ย้อนหลัง ${i + 1} งวด` : 'ก่อนหน้า'])), CF.back)}</select></label>
         ${CF.op === 'pm' ? `<label class="small">n <input type="number" id="cfN" min="1" max="9" value="${CF.n}" style="width:60px"></label>` : ''}`}
       </div>
@@ -2080,6 +2083,11 @@ function customFormulasCard() {
       <div class="row" style="margin-top:8px"><button class="btn pri" id="cfAdd" ${prev.length ? '' : 'disabled'}>เพิ่มสูตร ${free[0]}</button></div>
     </div>` : '<p class="hint">ใช้ครบ 10 สูตรแล้ว (Q–Z) ลบสูตรเดิมก่อนถ้าจะเพิ่มใหม่</p>'}`;
 }
+// สูตรที่เสนอจากการตรวจผลจริง ~150,000 รายการ (ไม่ถูกใช้จนกว่าจะกดเพิ่มและเลือกในขา)
+const CF_IDEAS = [
+  { name: 'จับคู่ทุกหลัก a,b', def: { op: 'pair', back: 1 }, note: 'a=18 b=76 → 11 18 17 16 81 88 87 86 … ตัด ~13 เลข โดน 11.1% (ถ้าสุ่ม 13.1%)' },
+  { name: 'เลขสูงคู่กัน', def: { op: 'fixed', nums: '68,69,78,79,86,87,89,96,97,98' }, note: '68 69 78 79 89 และกลับ ตัด 10 เลข โดน 9.5% (ถ้าสุ่ม 10%) ผลอ่อนกว่า ใช้เสริม' },
+];
 function bindCustomFormulas() {
   const card = $('#cfCard'); if (!card) return;
   const redraw = () => { card.innerHTML = customFormulasCard(); bindCustomFormulas(); };
@@ -2094,10 +2102,20 @@ function bindCustomFormulas() {
   ['#cfOp', '#cfSrc', '#cfBack', '#cfN'].forEach(id => { const el = $(id); if (el) el.onchange = () => { read(); redraw(); }; });
   const nums = $('#cfNums'); if (nums) nums.onchange = () => { read(); redraw(); };
   const nm = $('#cfName'); if (nm) nm.oninput = () => { CF.name = nm.value; };
+  $$('[data-cfrn]', card).forEach(b => b.onclick = () => { read(); CF.ren = b.dataset.cfrn; redraw(); const i = $('#cfRn'); i.focus(); i.select(); });
+  if ($('#cfRs')) {
+    $('#cfRn').onkeydown = (e) => { if (e.key === 'Enter') $('#cfRs').click(); if (e.key === 'Escape') { CF.ren = null; redraw(); } };
+    $('#cfRs').onclick = async () => { const f = S.formulas.find(x => x.code === CF.ren), name = $('#cfRn').value.trim();
+      if (name !== (f.name || '')) { const { error } = await sb.from('user_formulas').update({ name }).eq('user_id', S.user.id).eq('code', f.code); if (error) return toast('แก้ชื่อไม่สำเร็จ: ' + errMsg(error), 4000); f.name = name; E.setCustom(S.formulas); toast(`แก้ชื่อสูตร ${f.code} แล้ว`); }
+      CF.ren = null; viewSetup(); };
+  }
+  $$('[data-cfidea]', card).forEach(b => b.onclick = async () => { const x = CF_IDEAS[+b.dataset.cfidea], code = E.CUSTOM_CODES.find(c => !(S.formulas || []).some(f => f.code === c)); if (!code) return; b.disabled = true;
+    const row = { user_id: S.user.id, code, name: x.name, def: x.def }, { error } = await sb.from('user_formulas').insert(row); if (error) { b.disabled = false; return toast('เพิ่มไม่สำเร็จ: ' + errMsg(error), 4000); }
+    S.formulas = [...(S.formulas || []), row].sort((p, q) => p.code.localeCompare(q.code)); E.setCustom(S.formulas); toast(`เพิ่มสูตร ${code} แล้ว ยังไม่ได้ใช้กับขาใด`, 3000); viewSetup(); });
   const add = $('#cfAdd'); if (add) add.onclick = async () => {
     read();
     const code = E.CUSTOM_CODES.find(c => !(S.formulas || []).some(f => f.code === c));
-    const def = CF.op === 'fixed' ? { op: 'fixed', nums: CF.nums } : { op: CF.op, src: CF.src, back: CF.back, ...(CF.op === 'pm' ? { n: CF.n } : {}) };
+    const def = CF.op === 'fixed' ? { op: 'fixed', nums: CF.nums } : CF.op === 'pair' ? { op: 'pair', back: CF.back } : { op: CF.op, src: CF.src, back: CF.back, ...(CF.op === 'pm' ? { n: CF.n } : {}) };
     const row = { user_id: S.user.id, code, name: CF.name.trim(), def };
     const { error } = await sb.from('user_formulas').insert(row);
     if (error) return toast('เพิ่มไม่สำเร็จ: ' + error.message, 4000);
