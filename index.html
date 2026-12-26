@@ -53,13 +53,14 @@ h3{font-size:15.5px;margin:2px 0 8px}
 .pos{color:var(--green)} .neg{color:var(--red)}
 .leg{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:8px;overflow:hidden}
 .leg.off{opacity:.62}
-.leg .hd{display:grid;grid-template-columns:52px 1fr auto;gap:10px;align-items:center;padding:10px 12px;cursor:pointer}
+.leg .hd{display:grid;grid-template-columns:52px 1fr auto;gap:2px 10px;align-items:center;padding:10px 12px;cursor:pointer}
 .leg .tm{font-family:var(--mono);font-size:13px;color:var(--mute)}
 .leg .nm{font-weight:700}
 .leg .nm .sd{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:4px;background:var(--chip)}
 .leg .sub{font-size:13px;color:var(--mute);margin-top:1px}
 .leg .cutln{font-family:var(--mono);font-size:12.5px;line-height:1.45;color:#12307a;margin-top:2px}
 .leg .cutln s{color:#d93025;opacity:.6}
+.leg .hd .cutln,.leg .hd .risk{grid-column:1/-1}
 .leg.open .cutln{display:none}
 .leg .rt{text-align:right}
 .res{font-family:var(--mono);font-weight:700;font-size:17px;border-radius:8px;padding:2px 7px;display:inline-block;min-width:38px;text-align:center}
@@ -661,7 +662,7 @@ const MIN_BK = 20;
 function backupChip(leg) {
   const t = S.share ? null : backupOf(leg); if (!t) return '';
   const st = backupStats(leg, t);
-  return ` <span class="chip" style="font-size:11px;background:${st.diff > 0 ? '#e6f4ea' : '#f1efe9'};color:${st.diff > 0 ? '#1e6b34' : '#7a7468'}">สำรอง ${st.b.n ? (st.diff >= 0 ? '▲' : '▼') + fmt0(Math.abs(st.diff * S.settings.stake)) : 'เริ่มวันนี้'}</span>`;
+  return ` <span class="chip" style="font-size:11px;display:inline-block;white-space:nowrap;background:${st.diff > 0 ? '#e6f4ea' : '#f1efe9'};color:${st.diff > 0 ? '#1e6b34' : '#7a7468'}">สำรอง ${st.b.n ? (st.diff >= 0 ? '▲' : '▼') + fmt0(Math.abs(st.diff * S.settings.stake)) : 'เริ่มวันนี้'}</span>`;
 }
 function backupBox(leg, d) {
   if (S.share) return '';
@@ -804,10 +805,10 @@ function legCard(leg, e) {
       <div><div class="nm">${esc(lot.name)}<span class="sd">${leg.side}</span>${leg.trade && !S.share && S.legs.some(l => l.trade && (l.slip || 1) !== (leg.slip || 1)) ? `<span class="sd" style="background:#e9e2f7;color:#5b3a99">${esc(slipName(leg.slip || 1))}</span>` : ''}</div>
         ${leg.trade && !S.share && S.moveMode ? `<div class="row" style="margin:4px 0 2px;gap:6px"><span class="small muted">ย้ายไป</span>${slipSeg(leg)}</div>` : ''}
         <div class="sub">${e.missing ? `<span class="warn">⚠ ยังไม่ลงผล ${thDate(e.missing, { day: 'numeric', month: 'short' })} — ยังไม่แสดง Cut</span>` : e.mode === 'cut' ? (e.skip ? `<span class="warn">ตัวตัด ${e.n} ตัว ${e.n ? 'เกิน ' + CUT_MAX : ''} — ไม่เล่นวันนี้</span> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}` : `<b style="color:#6d3fae">✂ ซื้อตัวตัด ${e.n} ตัว</b> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`) : `ตัด ${e.n}${exN ? ` <span style="color:#d93025">(+${exN} ตัดเอง)</span>` : ''} · ซื้อ <b class="${over ? 'warn' : ''}">${e.buy}</b> ตัว${over ? ' ⚠' : ''} · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`}
-          ${e.streak >= +S.settings.streak_alert && +S.settings.streak_alert > 0 ? `<span class="chip" style="background:#fdecea;color:#b3261e">ผิดติด ${e.streak}</span>` : ''}${backupChip(leg)}</div>
-        ${e.missing || e.skip || !e.cut.size ? '' : `<div class="cutln">${[...e.cut].sort().map(k => e.extra?.has(k) ? `<s>${k}</s>` : k).join(' ')}</div>`}
-        ${S.share ? '' : riskLine(e.risk)}</div>
+          ${e.streak >= +S.settings.streak_alert && +S.settings.streak_alert > 0 ? `<span class="chip" style="background:#fdecea;color:#b3261e">ผิดติด ${e.streak}</span>` : ''}${backupChip(leg)}</div></div>
       <div class="rt">${st}${pf}</div>
+      ${e.missing || e.skip || !e.cut.size ? '' : `<div class="cutln">${[...e.cut].sort().map(k => e.extra?.has(k) ? `<s>${k}</s>` : k).join(' ')}</div>`}
+      ${S.share ? '' : riskLine(e.risk)}
     </div>
     <div class="body">
       ${e.missing ? `<div class="hint warn">ลงผลวันที่ ${thDate(e.missing)} ก่อน แล้ว Cut Number ของขานี้จะแสดง</div>` : `<div class="grid ${editing ? 'editing' : ''}">${grid}</div>
@@ -1327,6 +1328,7 @@ async function viewOptimize() {
 // ----- ทดลองเทรด: ผลจริงตั้งแต่วันที่เริ่มทดลอง เทียบกับสูตรจริงช่วงเดียวกัน -----
 const TR = { sort: store.get('tn_trsort', 'leg') };
 async function viewTrials() {
+  const pf = (S.formulas || []).find(f => f.def?.op === 'pair' && +(f.def.back || 1) === 1), bkDef = pf ? 'A,' + pf.code : '';
   const ts = S.trials || [];
   if (ts.length) await needFrom(addDays(ts.reduce((a, t) => t.started < a ? t.started : a, todayBKK()), -30));
   const legOfTrial = (t) => { const l = S.legs.find(x => x.id === t.leg_id); return !l ? null : t.mode === 'cut' ? cutLeg(l) : l; };
@@ -1344,6 +1346,12 @@ async function viewTrials() {
       </div>
       <p class="hint" style="margin:8px 0 0">ขาละ 1 สูตรสำรอง · นับตั้งแต่วันที่ตั้ง เทียบกับที่เทรดจริง (ไม่รวมเลขตัดเพิ่มเอง) · แถวสีเขียว = ดูครบ ${MIN_BK} งวดและสำรองดีกว่า · ตั้ง/ลบ/สลับได้ที่การ์ดหน้าเทรดวันนี้ด้วย</p>
     </div>
+    <div class="card"><b>ตั้งสำรองหลายขาในครั้งเดียว</b>
+      <div class="row" style="margin-top:8px;gap:6px"><input type="text" id="bkf" value="${esc(TR.f ?? bkDef)}" placeholder="สูตร เช่น A,Y" style="width:120px;font-family:var(--mono)">
+        <select id="bks"><option value="trade">ขาที่เทรดทั้งหมด</option>${[1, 2, 3].map(n => `<option value="${n}" ${TR.s === String(n) ? 'selected' : ''}>${esc(slipName(n))} (${S.legs.filter(l => l.trade && (l.slip || 1) === n).length} ขา)</option>`).join('')}</select>
+        <label class="small"><input type="checkbox" id="bkr" ${TR.rep ? 'checked' : ''}> แทนสำรองเดิม</label>
+        <button class="btn pri" id="bkgo">ตั้งสำรอง</button></div>
+      <p class="hint" style="margin:6px 0 0" id="bkh"></p></div>
     ${rows.length ? `<div class="stats">
       <div class="stat"><div class="k">สำรอง (รวม)</div><div class="v ${cls(tot.b)}">${fmt(uv(tot.b))}</div></div>
       <div class="stat"><div class="k">จริงช่วงเดียวกัน</div><div class="v ${cls(tot.r)}">${fmt(uv(tot.r))}</div></div>
@@ -1362,6 +1370,21 @@ async function viewTrials() {
   bindStatsNav();
   $$('#trs button').forEach(bt => bt.onclick = () => { TR.sort = bt.dataset.s; store.set('tn_trsort', TR.sort); viewTrials(); });
   bindBackup(viewTrials);
+  // คัดขาที่จะตั้ง: ข้ามขาที่สูตรเหมือนสูตรจริงหรือสำรองเดิม และขาที่มีสำรองอยู่ (ถ้าไม่ได้เลือกแทน)
+  const plan = () => { TR.f = $('#bkf').value.toUpperCase().replace(/[^A-Z]+/g, ',').replace(/^,|,$/g, ''); TR.s = $('#bks').value; TR.rep = $('#bkr').checked;
+    const ls = S.legs.filter(l => l.trade && (TR.s === 'trade' || (l.slip || 1) === +TR.s)), f = [...E.parseFormula(TR.f)].join(','), bad = TR.f.split(',').filter(k => k && !E.letters().includes(k));
+    const same = ls.filter(l => sameF(l.formula, f)), has = ls.filter(l => backupOf(l) && !sameF(backupOf(l).formula, f)), done = ls.filter(l => backupOf(l) && sameF(backupOf(l).formula, f));
+    return { f, bad, same, has, done, go: f && !bad.length ? ls.filter(l => !same.includes(l) && !done.includes(l) && (TR.rep || !has.includes(l))) : [] }; };
+  const hint = () => { const p = plan(), bt = $('#bkgo'); delete bt.dataset.sure; bt.textContent = `ตั้งสำรอง ${p.go.length} ขา`; bt.disabled = !p.go.length;
+    $('#bkh').innerHTML = p.bad.length ? `<span class="neg">ไม่มีสูตร ${esc(p.bad.join(', '))}${pf ? '' : ' — เพิ่มได้ที่ ตั้งค่า → สูตรที่เสนอ'}</span>` : !p.f ? 'ใส่สูตรก่อน' : [p.has.length ? (TR.rep ? `แทนสำรองเดิม ${p.has.length} ขา (เก็บสำรองเดิมเป็นชุดสูตรให้)` : `ข้าม ${p.has.length} ขาที่มีสำรองอยู่แล้ว`) : '', p.done.length ? `ใช้เป็นสำรองอยู่แล้ว ${p.done.length} ขา` : '', p.same.length ? `ตรงกับสูตรจริง ${p.same.length} ขา` : '', 'ไม่แตะสูตรที่ใช้อยู่ · นับผลตั้งแต่วันนี้'].filter(Boolean).join(' · '); };
+  $('#bkf').oninput = hint; $('#bks').onchange = hint; $('#bkr').onchange = hint; hint();
+  $('#bkgo').onclick = async () => { const p = plan(), bt = $('#bkgo'), old = p.go.filter(l => backupOf(l));
+    if (old.length && !bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = `ยืนยันแทนสำรองเดิม ${old.length} ขา?`; return; }
+    bt.disabled = true;
+    if (old.length) { const t = new Date(), hm = [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, '0')).join(':');
+      if (!(await saveSet(`สำรองเดิม (${thDate(todayBKK(), { day: 'numeric', month: 'short' })} ${hm})`, old.map(l => ({ ...l, formula: backupOf(l).formula }))))) return hint(); }
+    let n = 0; for (const l of p.go) { bt.textContent = `กำลังตั้ง ${n + 1}/${p.go.length}`; if (!(await setBackup(l, p.f, 'กฎเดียวทุกขา'))) break; n++; }
+    toast(n === p.go.length ? `ตั้ง ${p.f} เป็นสำรอง ${n} ขาแล้ว` : `ตั้งได้ ${n}/${p.go.length} ขา แล้วหยุด กดอีกครั้งเพื่อทำต่อ`, 4000); viewTrials(); };
 }
 
 // ----- ชุดสูตร: เก็บสูตรทั้งโพยไว้เป็นชุด มีชื่อ เทียบผลตั้งแต่วันที่เริ่มนับ และกลับมาใช้ได้ทั้งชุด -----
