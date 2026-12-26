@@ -1083,21 +1083,22 @@ function optWindows(o) {
   const today = todayBKK(), aa = addDays(today, -o.test + 1), aaa = addDays(aa, -o.train), a = addDays(today, -o.mid + 1);
   return { today, aa, aaa, a, from: aaa < a ? aaa : a };
 }
-function legDraws(leg, W) {
+function legDraws(leg, W, useEx = false) {
   const arr = S.byLot.get(leg.lottery_id) || [], own = leg.side === 'บน' ? 't' : 'b', oth = own === 't' ? 'b' : 't', out = [];
   for (let i = 1; i < arr.length; i++) {
     const d = arr[i].d; if (d < W.from || d > W.today) continue;
     let w = 0; if (d >= W.aaa && d < W.aa) w |= 1; if (d >= W.aa) w |= 2; if (d >= W.a) w |= 4;
     const h = []; for (let j = i - 1; j >= 0 && h.length < HD(); j--) h.push([arr[j][own], arr[j][oth]]);
-    out.push({ h, res: arr[i][own], w });
+    const ex = useEx ? S.extra.get(leg.id + '|' + d) : null;
+    out.push(ex?.size ? { h, res: arr[i][own], w, x: [...ex] } : { h, res: arr[i][own], w });
   }
   return out;
 }
 // legs → Map(legId → {pick, cur}); แบ่งงานให้ worker หลายตัวตามจำนวนคอร์
 async function runOptimize(legs, o, onProgress) {
-  const W = optWindows(o);
+  const W = optWindows(o), ex = !!o.ex && o.mode !== 'cut';   // โหมดซื้อตัวตัดไม่ใช้เลขตัดเพิ่ม
   await ensureFrom(addDays(W.from, -30));
-  const jobs = legs.map(l => ({ id: l.id, formula: l.formula, draws: legDraws(l, W) })).filter(j => j.draws.length > 5);
+  const jobs = legs.map(l => ({ id: l.id, formula: l.formula, draws: legDraws(l, W, ex) })).filter(j => j.draws.length > 5);
   const n = Math.max(1, Math.min(jobs.length, (navigator.hardwareConcurrency || 4) - 1, 6));
   const url = await optWorkerUrl(), out = new Map();
   let done = 0;
@@ -1113,7 +1114,8 @@ async function runOptimize(legs, o, onProgress) {
     };
     w.postMessage({ jobs: mine, payout: +S.settings.payout, maxBuy: o.mode === 'cut' ? CUT_MAX : o.limit ? +S.settings.max_buy : 0, custom: E.custom, letters: optLetters(), mode: o.mode || 'rest' });
   })));
-  return { out, ...W, mode: o.mode || 'rest' };
+  const inWin = [...S.extra].filter(([k, v]) => { const [id, dd] = k.split('|'); return v.size && dd >= W.from && dd <= W.today && legs.some(l => l.id === +id); });
+  return { out, ...W, mode: o.mode || 'rest', ex, exN: inWin.length, exK: inWin.reduce((a, [, v]) => a + v.size, 0) };
 }
 const sameF = (a, b) => { const x = E.parseFormula(a), y = E.parseFormula(b); return x.size === y.size && [...x].every(k => y.has(k)); };
 async function applyFormula(leg, f) {
@@ -1133,7 +1135,7 @@ async function applyFormula(leg, f) {
 // ขาที่ใช้ในตัวแนะนำสูตร: โหมดซื้อตัวตัดใช้ขาเสมือน (ขอบเขต "ซื้อตัวตัด" = ขาที่เปิดอยู่ · ขอบเขตอื่น = ทุกขาในขอบเขตนั้น)
 const optLegs = () => OPT.mode === 'cut' ? (ST.scope === 'cut' ? cutLegs() : scopeLegs().map(cutLeg)) : scopeLegs().filter(l => l.mode !== 'cut');
 function optLetters() { const sel = OPT.extra.filter(c => E.custom.some(x => x.code === c)).slice(0, 4); return E.BASE.concat(sel); }
-const OPT = { mode: S.isAdmin === false ? 'rest' : store.get('tn_omode', 'rest'), extra: store.get('tn_oextra', null) || 'QRST'.split(''), train: ((v) => v === 365 ? 360 : v)(store.get('tn_otrain', 180)), test: store.get('tn_otest', 30), mid: store.get('tn_omid', 365), limit: store.get('tn_olimit', false), res: null, busy: false };
+const OPT = { mode: S.isAdmin === false ? 'rest' : store.get('tn_omode', 'rest'), extra: store.get('tn_oextra', null) || 'QRST'.split(''), train: ((v) => v === 365 ? 360 : v)(store.get('tn_otrain', 180)), test: store.get('tn_otest', 30), mid: store.get('tn_omid', 365), limit: store.get('tn_olimit', false), ex: store.get('tn_oex', true), res: null, busy: false };
 // ตัวย่อช่วง (ภายในยังใช้ index 0 = ช่วงเลือกสูตร, 1 = ล่าสุด, 2 = ช่วงกลาง): A = ล่าสุด 30/60 วัน · AA = ช่วงเลือกสูตร 90/180/360 วัน · AAA = ช่วงกลาง 1/2 ปี
 const WLBL = ['AA', 'A', 'AAA'], WORD = [1, 0, 2];
 const TAGS = [['AA', 'ดีสุดช่วงล่าสุด', '#3b82c4'], ['AAA', 'ดีสุดช่วงเลือกสูตร', '#0f3d2e'], ['A', 'ดีสุดช่วงกลาง', '#8b5cc4'], ['CONS', 'สม่ำเสมอทั้ง 3 ช่วง', '#d9822b']];
@@ -1155,7 +1157,7 @@ function drawDaily(r, rows) {
   const T = DV.row, k = DV.win, win = [[r.aaa, addDays(r.aa, -1)], [r.aa, r.today], [r.a, r.today]][k];
   const fOf = (x) => T === 'HIST' ? HIST : T === 'CUR' ? (x.leg.formula || '') : x.o.pick[T]?.formula || '';
   // คำนวณใหม่ทีละงวดจากผลจริง (ไม่ได้ยกตัวเลขจากตัวแนะนำสูตรมา)
-  const L = rows.filter(x => fOf(x)).map(x => { const f = fOf(x), bt = backtestLeg(x.leg, f, win[0], win[1], T !== 'HIST'); return { x, f, bt, s: summarize(bt) }; });
+  const L = rows.filter(x => fOf(x)).map(x => { const f = fOf(x), bt = backtestLeg(x.leg, f, win[0], win[1], T !== 'HIST' && !r.ex); return { x, f, bt, s: summarize(bt) }; });
   const byDay = new Map();
   L.forEach((q, i) => q.bt.forEach(y => { const g = byDay.get(y.d) || { d: y.d, u: 0, n: 0, w: 0, it: [] }; g.u += y.unit; g.n++; if (y.hit) g.w++; g.it.push([i, y]); byDay.set(y.d, g); }));
   const days = [...byDay.values()].sort((a, b) => a.d.localeCompare(b.d)); let cum = 0; for (const g of days) { cum += g.u; g.cum = cum; }
@@ -1226,7 +1228,8 @@ async function viewOptimize() {
           <label class="small"><b>A</b> ช่วงล่าสุด <select id="ote">${[30, 60].map(v => `<option value="${v}" ${OPT.test === v ? 'selected' : ''}>${v} วัน</option>`).join('')}</select></label>
           <label class="small"><b>AA</b> ช่วงเลือกสูตร <select id="otr">${[90, 180, 360].map(v => `<option value="${v}" ${OPT.train === v ? 'selected' : ''}>${v} วัน</option>`).join('')}</select></label>
           <label class="small"><b>AAA</b> ช่วงกลาง <select id="omid">${[365, 730].map(v => `<option value="${v}" ${OPT.mid === v ? 'selected' : ''}>${v === 365 ? '1 ปี' : '2 ปี'}</option>`).join('')}</select></label>
-          ${CUTM ? '' : `<label class="small"><input type="checkbox" id="olim" ${OPT.limit ? 'checked' : ''}> ซื้อเฉลี่ยไม่เกิน ${S.settings.max_buy} ตัว</label>`}
+          ${CUTM ? '' : `<label class="small"><input type="checkbox" id="olim" ${OPT.limit ? 'checked' : ''}> ซื้อเฉลี่ยไม่เกิน ${S.settings.max_buy} ตัว</label>
+          <label class="small"><input type="checkbox" id="oex" ${OPT.ex ? 'checked' : ''}> รวมเลขที่ตัดเอง</label>`}
         </div>
         ${E.custom.length ? `<div class="row small" style="width:100%;margin-top:6px">ให้ลองสูตรเพิ่มเองด้วย (เลือกได้ไม่เกิน 4 · เพิ่ม 1 ตัว เวลาวิเคราะห์ ×2):
           ${E.custom.map(c => `<span class="lt cu ${OPT.extra.includes(c.code) ? 'on' : ''}" data-ox="${c.code}" title="${esc(E.describe(c.code))}">${c.code}</span>`).join('')}</div>` : ''}
@@ -1243,7 +1246,7 @@ async function viewOptimize() {
     </div>
     ${r ? `
     <div class="card" style="padding:10px">
-      <div class="small muted" style="margin-bottom:6px">ช่วง A ${d2(r.aa)}–${d2(r.today)} · AA ${d2(r.aaa)}–${d2(addDays(r.aa, -1))} · AAA ${d2(r.a)}–${d2(r.today)} · <b>${esc(scopeName)} ${rows.length} ขา</b></div>
+      <div class="small muted" style="margin-bottom:6px">ช่วง A ${d2(r.aa)}–${d2(r.today)} · AA ${d2(r.aaa)}–${d2(addDays(r.aa, -1))} · AAA ${d2(r.a)}–${d2(r.today)} · <b>${esc(scopeName)} ${rows.length} ขา</b>${CUTM ? '' : r.ex ? ` · รวมเลขที่ตัดเอง ${r.exN} ครั้ง (${r.exK} เลข)` : ' · ไม่รวมเลขที่ตัดเอง'}</div>
       <div class="tbl" style="max-height:none"><table>
         <thead><tr><th style="text-align:left">ผลรวม</th><th>A</th><th>AA</th><th>AAA</th><th></th></tr></thead>
         <tbody>
@@ -1278,6 +1281,7 @@ async function viewOptimize() {
   $('#otr').onchange = (e) => { OPT.train = +e.target.value; store.set('tn_otrain', OPT.train); };
   $('#ote').onchange = (e) => { OPT.test = +e.target.value; store.set('tn_otest', OPT.test); };
   $('#omid').onchange = (e) => { OPT.mid = +e.target.value; store.set('tn_omid', OPT.mid); };
+  if ($('#oex')) $('#oex').onchange = (e) => { OPT.ex = e.target.checked; store.set('tn_oex', OPT.ex); };
   const ol = $('#olim'); if (ol) ol.onchange = (e) => { OPT.limit = e.target.checked; store.set('tn_olimit', OPT.limit); };
   $$('#omode button').forEach(bt => bt.onclick = () => { OPT.mode = bt.dataset.m; store.set('tn_omode', OPT.mode); viewOptimize(); });
   $$('[data-ox]').forEach(x => x.onclick = () => {
@@ -1540,11 +1544,13 @@ async function viewExtraStats() {
   const ents = [...(S.extra || new Map())].map(([k, set]) => { const [id, d] = k.split('|'); return { id: +id, d, set }; });
   if (ents.length) await needFrom(addDays(ents.reduce((a, x) => x.d < a ? x.d : a, todayBKK()), -15));
   const pay = +S.settings.payout, st = +S.settings.stake;
-  const rows = [];
+  const rows = [], pat = [];
+  if (ents.length) await needFrom(addDays(todayBKK(), -130));
   for (const x of ents) {
     const leg = S.legs.find(l => l.id === x.id); if (!leg) continue;
-    const r = resultOn(leg.lottery_id, x.d), base = E.cutNumbers(leg.formula, histFor(leg, x.d)); if (!base) continue;
+    const r = resultOn(leg.lottery_id, x.d), hh = histFor(leg, x.d), fx = formulaOn(leg, x.d), base = E.cutNumbers(fx, hh); if (!base) continue;
     const eff = [...x.set].filter(k => !base.has(k)); if (!eff.length) continue;      // เลขที่ตัดเพิ่มจริง (ไม่ซ้ำกับสูตร)
+    pat.push({ leg, eff, hh, fx });
     const val = r ? (leg.side === 'บน' ? r.t : r.b) : null;
     const buy0 = 100 - base.size, buy1 = buy0 - eff.length;
     let with_ = null, without = null, kind = 'รอผล';
@@ -1565,11 +1571,22 @@ async function viewExtraStats() {
   // เลขที่ตัดบ่อย
   const byNum = new Map(); for (const r of done) for (const k of r.eff) { const o = byNum.get(k) || { k, n: 0, out: 0 }; o.n++; if (r.val === k) o.out++; byNum.set(k, o); }
   const topNums = [...byNum.values()].sort((a, b) => b.n - a.n || b.out - a.out).slice(0, 20);
+  // แนวที่ตัดเองของแต่ละขา ตรงกับสูตรตัวไหนที่ขานั้นยังไม่ได้ใช้ → ลองเพิ่มเข้าสูตร แล้วเทียบ 100 วัน
+  const today = todayBKK(), d100 = addDays(today, -99), P = new Map();
+  for (const x of pat) { const o = P.get(x.leg.id) || { leg: x.leg, n: 0, days: 0, m: new Map() }; o.n += x.eff.length; o.days++;
+    for (const k of E.letters()) { if (E.parseFormula(x.fx).has(k)) continue; const c = E.cutNumbers(k, x.hh); if (!c?.size) continue; const g = o.m.get(k) || { k, hit: 0, size: 0, tot: 0 }; g.hit += x.eff.filter(v => c.has(v)).length; g.size += c.size * x.eff.length / 100; g.tot += x.eff.length; o.m.set(k, g); }
+    P.set(x.leg.id, o); }
+  const ideas = [...P.values()].flatMap(o => { const cur = E.parseFormula(o.leg.formula);
+    return [...o.m.values()].filter(g => o.n >= 4 && g.hit >= 3 && g.hit / g.tot >= 0.4 && g.hit >= g.size * 2 && !cur.has(g.k)).sort((a, b) => b.hit / b.tot - a.hit / a.tot || a.size - b.size).slice(0, 1).map(g => {
+      const f = E.letters().filter(k => cur.has(k) || k === g.k).join(','), A = summarize(backtestLeg(o.leg, o.leg.formula, d100, today, true)), Z = summarize(backtestLeg(o.leg, f, d100, today, true));
+      return { ...g, leg: o.leg, days: o.days, f, a: A, z: Z, diff: Z.unit - A.unit }; }); }).sort((a, b) => b.diff - a.diff);
+  const dig = (i) => { const c = new Array(10).fill(0); for (const x of pat) for (const k of x.eff) c[+k[i]]++; return c; };
+  const digRow = (t, c) => { const mx = Math.max(1, ...c); return `<div style="display:grid;grid-template-columns:52px repeat(10,1fr);gap:3px;align-items:center;margin-top:4px"><span class="small">${t}</span>${c.map((v, i) => `<span style="text-align:center;font-family:var(--mono);font-size:12px;border-radius:6px;padding:3px 0;background:rgba(217,130,43,${(v / mx * .55).toFixed(2)})">${i}<br><span style="font-size:10.5px">${v}</span></span>`).join('')}</div>`; };
   const exp = nums / 100;   // ถ้าผลออกแบบสุ่ม คาดว่าจะโดนเลขที่ตัดเพิ่มกี่ครั้ง
   const B = (u) => `<b class="${cls(u)}" style="font-family:var(--mono)">${u == null ? '–' : fmt(u * st)}</b>`;
   $('#app').innerHTML = `
     ${statsNav()}
-    <div class="card"><p class="hint" style="margin:0">เทียบกำไร "มีเลขตัดเพิ่มเอง" กับ "ไม่มี" ของวันเดียวกัน (บาท · ${st}/ตัว จ่าย ${pay}) · นับเฉพาะเลขที่ไม่ซ้ำกับสูตร · ใช้สูตรจริงปัจจุบันของขาเป็นฐาน ·
+    <div class="card"><p class="hint" style="margin:0">เทียบกำไร "มีเลขตัดเพิ่มเอง" กับ "ไม่มี" ของวันเดียวกัน (บาท · ${st}/ตัว จ่าย ${pay}) · นับเฉพาะเลขที่ไม่ซ้ำกับสูตร · ใช้สูตรของวันนั้นตามประวัติเป็นฐาน ·
       ตัดเพิ่ม = ซื้อน้อยลงทุกวัน แต่ถ้าผลออกตรงเลขที่ตัด จากถูกกลายเป็นเสีย</p></div>
     ${done.length ? `<div class="stats">
       <div class="stat"><div class="k">ผลสุทธิของการตัดเพิ่ม</div><div class="v ${cls(net)}">${fmt(net * st)}</div><div class="small muted">${done.length} ครั้ง · ${nums} เลข</div></div>
@@ -1584,6 +1601,12 @@ async function viewExtraStats() {
     <div class="card" style="padding:10px"><h3 style="margin:4px">เลขที่ตัดเพิ่มบ่อย</h3>
       <div class="row" style="gap:6px">${topNums.map(o => `<span class="chip" style="${o.out ? 'background:#fdecea;color:#b3261e' : ''};font-family:var(--mono);font-size:13px">${o.k} <span style="font-family:Sarabun">×${o.n}${o.out ? ` · ออก ${o.out}` : ''}</span></span>`).join('')}</div>
       <p class="hint">ตัวเลขสีแดง = เคยออกในวันที่ตัดเลขนั้นทิ้ง</p></div>` : ''}
+    ${pat.length ? `<div class="card" style="padding:10px"><h3 style="margin:4px">แนวที่ตัดเอง</h3>
+      ${ideas.length ? ideas.map((x, i) => `<div style="padding:7px 4px;border-top:${i ? '1px dashed var(--line)' : '0'}">
+        <div style="font-size:13.5px">${esc(lotOf(x.leg.lottery_id).name)} <b>${x.leg.side}</b> — ${x.hit}/${x.tot} เลขตรงกับสูตร <b style="font-family:var(--mono)">${x.k}</b> <span class="muted" style="font-size:11.5px">${esc(E.describe(x.k))}</span></div>
+        <div class="row" style="justify-content:space-between;gap:6px"><span style="font-size:12px;color:#7a7468">100 วัน: สูตรเดิม ${B(x.a.unit)} · เพิ่ม ${x.k} ${B(x.z.unit)} · ต่าง ${B(x.diff)}</span>
+          ${isTrial(x.leg, x.f) ? '<span class="small" style="color:#1e6b34">✓ สำรอง</span>' : `<button class="btn sm" data-exbk="${i}">ตั้งสำรอง</button>`}</div></div>`).join('') : '<p class="small muted" style="margin:4px">ยังไม่พบขาที่เลขตัดเองตรงกับสูตรใดชัดเจน (ต้องตัดอย่างน้อย 4 เลข และตรงกันตั้งแต่ 40%)</p>'}
+      <div style="margin:10px 4px 0"><div class="small muted">หลักที่ตัดบ่อย (จำนวนเลขที่ตัดเอง)</div>${digRow('หลักสิบ', dig(0))}${digRow('หลักหน่วย', dig(1))}</div></div>` : ''}
     <div class="card" style="padding:10px"><h3 style="margin:4px">รายการล่าสุด</h3>${rows.length ? `<div class="tbl" style="max-height:60vh"><table>
       <thead><tr><th style="text-align:left">วันที่</th><th style="text-align:left">ขา</th><th style="text-align:left">เลขที่ตัดเพิ่ม</th><th>ผล</th><th style="text-align:left">กรณี</th><th>ผลต่าง</th></tr></thead>
       <tbody>${rows.slice(0, 150).map(r => `<tr style="${r.kind === 'โดนเลขที่ตัดเพิ่ม' ? 'background:#fdecea' : ''}">
@@ -1593,6 +1616,9 @@ async function viewExtraStats() {
         <td class="mono">${r.val ?? '–'}</td><td style="text-align:left" class="small">${r.kind}</td><td>${B(r.effect)}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">ยังไม่มีการตัดเลขเพิ่มเอง — ทำได้ที่การ์ดในหน้าเทรดวันนี้ → ✂ ตัดเพิ่ม</p>'}</div>`;
   bindStatsNav();
+  $$('[data-exbk]').forEach(bt => bt.onclick = async () => { const x = ideas[+bt.dataset.exbk], old = backupOf(x.leg);
+    if (old && !bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = `แทน ${old.formula}?`; bt.classList.add('pri'); return; }
+    if (await setBackup(x.leg, x.f, 'ตัดเอง')) { toast(`ตั้ง ${x.f} เป็นสำรองแล้ว นับผลตั้งแต่วันนี้`, 3500); const y = scrollY; await viewExtraStats(); scrollTo(0, y); } });
 }
 
 // ----- รายขา × วันที่ของเดือน (แบบ TradeNOW) -----

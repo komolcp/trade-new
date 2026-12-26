@@ -212,7 +212,7 @@
 })(this);
 
 // ---------- วิเคราะห์ 3 ช่วงพร้อมกัน: AAA (ช่วงเลือกสูตร) · AA (ช่วงล่าสุด) · A (ช่วงกลางโดยรอบ) ----------
-// draws: [{h, res, w}] · w = bitmask ช่วงที่งวดนั้นอยู่ (1 = AAA, 2 = AA, 4 = A)
+// draws: [{h, res, w, x?}] · w = bitmask ช่วงที่งวดนั้นอยู่ (1 = AAA, 2 = AA, 4 = A) · x = เลขที่ผู้ใช้ตัดเพิ่มเองงวดนั้น (นับรวมกับทุกสูตร)
 (function (root) {
   const api = typeof module !== 'undefined' ? module.exports : root.CutEngine;
   function popcnt(x) { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; }
@@ -233,6 +233,7 @@
       if (a) cnt[0]++; if (b) cnt[1]++; if (c4) cnt[2]++;
       const P0 = P[0], P1 = P[1], P2 = P[2], W0 = W[0], W1 = W[1], W2 = W[2];
       M[0] = M[1] = M[2] = M[3] = 0;
+      if (dr.x) for (const k of dr.x) { const n = +k; M[n >> 5] = (M[n >> 5] | (1 << (n & 31))) >>> 0; }   // ทุกสูตรต่อยอดจาก M[0]
       for (let c = 1; c < NC; c++) {
         const low = 31 - Math.clz32(c & -c), prev = (c & (c - 1)) * 4, o = c * 4, l = low * 4;
         const w0 = M[o] = M[prev] | lm[l], w1 = M[o + 1] = M[prev + 1] | lm[l + 1], w2 = M[o + 2] = M[prev + 2] | lm[l + 2], w3 = M[o + 3] = M[prev + 3] | lm[l + 3];
@@ -287,7 +288,8 @@
     let buy = 0, maxN = 0, cur = 0, maxL = 0;
     for (const dr of draws) {
       const w = dr.w | 0; if (!w) continue;
-      const cut = api.cutNumbers(L, dr.h), CUT = mode === 'cut', b = CUT ? cut.size : 100 - cut.size, hit = CUT ? cut.has(dr.res) : !cut.has(dr.res), u = hit ? payout - b : -b;
+      const cut = api.cutNumbers(L, dr.h); if (dr.x) for (const k of dr.x) cut.add(k);
+      const CUT = mode === 'cut', b = CUT ? cut.size : 100 - cut.size, hit = CUT ? cut.has(dr.res) : !cut.has(dr.res), u = hit ? payout - b : -b;
       for (let k = 0; k < 3; k++) if (w & (1 << k)) { n[k]++; p[k] += u; if (hit) wn[k]++; }
       if (w & 4) { buy += b; if (cut.size > maxN) maxN = cut.size; if (hit) cur = 0; else if (++cur > maxL) maxL = cur; }
     }
