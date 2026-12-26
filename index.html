@@ -1820,8 +1820,12 @@ function legEditor(leg, from90) {
   const lot = lotOf(leg.lottery_id);
   const f = SU.edits.get(leg.id) ?? leg.formula;
   const L = E.parseFormula(f);
-  const cur = summarize(backtestLeg(leg, leg.formula, from90)).profit;
-  const now = f === leg.formula ? cur : summarize(backtestLeg(leg, f, from90)).profit;
+  // กำไร 30 และ 90 วันล่าสุด (นับรวมวันนี้) ของสูตรปัจจุบัน และของสูตรที่กำลังแก้
+  const from30 = addDays(todayBKK(), -29);
+  const span = (fm) => { const bt = backtestLeg(leg, fm, from90); return { p30: summarize(bt.filter(x => x.d >= from30)).profit, p90: summarize(bt).profit }; };
+  const cur = span(leg.formula), now = f === leg.formula ? cur : span(f);
+  const pv = (v) => `<b class="${cls(v)}" style="font-family:var(--mono)">${fmt(v)}</b>`;
+  const spanTxt = (t, k) => `<span style="white-space:nowrap">${t} วัน: ${pv(cur[k])}${f !== leg.formula ? ` → ${pv(now[k])}` : ''}</span>`;
   return `<div class="legedit" data-leg="${leg.id}">
     <div class="row" style="justify-content:space-between">
       <div><span class="muted" style="font-family:var(--mono);font-size:13px">${tm(lot)}</span> <b>${esc(lot.name)}</b> <span class="chip">${leg.side}</span></div>
@@ -1830,7 +1834,7 @@ function legEditor(leg, from90) {
     </div>
     <div class="row" style="margin-top:8px;gap:4px">${E.letters().map(k => `<span class="lt ${L.has(k) ? 'on' : ''} ${E.BASE.includes(k) ? '' : 'cu'}" data-l="${k}" title="${esc(E.describe(k))}">${k}</span>`).join('')}</div>
     <div class="row" style="margin-top:6px;justify-content:space-between">
-      <span class="small">90 วัน: <b class="${cls(cur)}" style="font-family:var(--mono)">${fmt(cur)}</b>${f !== leg.formula ? ` → <b class="${cls(now)}" style="font-family:var(--mono)">${fmt(now)}</b>` : ''}
+      <span class="small">${spanTxt(30, 'p30')} · ${spanTxt(90, 'p90')}
         ${E.nestedIn(f).map(([a, b]) => `<span class="warn"> · ${a} ซ้ำกับ ${b} (${b} ครอบคลุม ${a} แล้ว)</span>`).join('')}</span>
       ${f !== leg.formula ? '<span class="row"><button class="btn sm ghost" data-undo>ยกเลิก</button><button class="btn sm pri" data-save>บันทึกสูตร</button></span>' : ''}
     </div>${SU.sug.has(leg.id) ? suggestBox(leg) : ''}</div>`;
