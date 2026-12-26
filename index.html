@@ -272,13 +272,14 @@ async function reloadLegs() {
   const g = await sb.from('legs').select('*').eq('user_id', S.user.id);
   if (g.error) throw g.error;
   S.legs = g.data;
-  const fl = await sb.from('formula_log').select('leg_id,mode,formula,from_date').eq('user_id', S.user.id).order('from_date');
+  const fl = await fetchRows(() => sb.from('formula_log').select('leg_id,mode,formula,from_date').eq('user_id', S.user.id).order('from_date').order('leg_id'));
   S.flog = new Map(); if (!fl.error) for (const r of fl.data) { const k = r.leg_id + '|' + r.mode; if (!S.flog.has(k)) S.flog.set(k, []); S.flog.get(k).push(r); }
 }
 // ----- ประวัติสูตร: แต่ละวันใช้สูตรที่ตั้งไว้ ณ วันนั้น (เปลี่ยนสูตรแล้ววันเก่าไม่เปลี่ยนตาม) -----
 const HIST = '__hist__';
 function formulaOn(leg, d) {
   const id = leg.base ? leg.base.id : leg.id, mode = leg.mode === 'cut' ? 'cut' : 'rest';
+  const bet = betOf(leg, d); if (bet) return bet.formula;   // ล็อกแล้ว ใช้สูตรที่ซื้อจริง
   const cur = mode === 'cut' ? (leg.base ? leg.base.cut_formula : leg.cut_formula) || leg.formula || '' : (leg.base ? leg.base.formula : leg.formula) || '';
   const list = S.flog?.get(id + '|' + mode); if (!list?.length) return cur;
   let f = null; for (const r of list) { if (r.from_date <= d) f = r.formula; else break; }
@@ -294,6 +295,39 @@ async function logFormula(legId, mode, oldF, newF) {
   for (const r of rows) { const i = list.findIndex(x => x.from_date === r.from_date); if (i >= 0) list[i] = r; else list.push(r); }
   list.sort((a, b) => a.from_date.localeCompare(b.from_date)); S.flog.set(k, list); RISK?.clear?.();
 }
+// ดึงครบทุกแถว (Supabase ส่งครั้งละไม่เกิน 1000)
+async function fetchRows(make) {
+  const out = []; for (let f = 0; ; f += 1000) { const r = await make().range(f, f + 999); if (r.error) return r; out.push(...r.data); if (r.data.length < 1000) return { data: out, error: null }; }
+}
+// ----- ปิดโพยประจำวัน: สิ่งที่ซื้อจริง ล็อกไว้ แก้สูตร/ราคา/โพยทีหลังไม่กระทบ -----
+const betKey = (leg, d) => (leg.base ? leg.base.id : leg.id) + '|' + d + '|' + (leg.mode === 'cut' ? 'cut' : 'rest');
+const betOf = (leg, d) => S.bets?.get(betKey(leg, d)) || null;
+const dayClosed = (d, mode) => !!S.betDays?.has(d + '|' + (mode === 'cut' ? 'cut' : 'rest'));   // วันนั้นมีการกด "ซื้อแล้ว" อย่างน้อย 1 ขา
+function putBets(rows) { for (const r of rows) S.bets.set(`${r.leg_id}|${r.draw_date}|${r.mode}`, { ...r, set: new Set(r.nums.split(' ')), stake: +r.stake, payout: +r.payout }); S.betDays = new Set([...S.bets.values()].map(b => b.draw_date + '|' + b.mode)); }
+async function loadBets(from) {
+  const q = await fetchRows(() => sb.from('daily_bets').select('leg_id,draw_date,mode,formula,nums,extra,stake,payout,slip,late,bought_at').eq('user_id', S.user.id).gte('draw_date', from).order('draw_date').order('leg_id'));
+  S.betsErr = q.error ? errMsg(q.error) : null; S.bets ||= new Map(); S.betDays ||= new Set(); if (q.error) return;
+  for (const [k, b] of S.bets) if (b.draw_date >= from) S.bets.delete(k);
+  putBets(q.data);
+}
+async function lockBets(list, d) {
+  const rows = list.map(({ leg, e }) => ({ user_id: S.user.id, leg_id: leg.base ? leg.base.id : leg.id, draw_date: d, mode: e.mode, formula: e.formula || '', nums: buyList(e).join(' '), extra: e.extra?.size ? [...e.extra].sort().join(' ') : null, stake: +S.settings.stake, payout: +S.settings.payout, slip: leg.slip || 1, late: e.val != null }));
+  const { error } = await sb.from('daily_bets').upsert(rows, { onConflict: 'user_id,leg_id,draw_date,mode', ignoreDuplicates: true });
+  if (error) { toast('บันทึกไม่สำเร็จ: ' + errMsg(error), 5000); return false; }
+  await loadBets(d < addDays(todayBKK(), -7) ? d : addDays(todayBKK(), -7)); return true;
+}
+async function unlockBet(leg, d) {
+  const { error } = await sb.from('daily_bets').delete().eq('user_id', S.user.id).eq('leg_id', leg.base ? leg.base.id : leg.id).eq('draw_date', d).eq('mode', leg.mode === 'cut' ? 'cut' : 'rest');
+  if (error) { toast('ยกเลิกไม่สำเร็จ: ' + errMsg(error), 4000); return false; }
+  S.bets.delete(betKey(leg, d)); putBets([]); return true;
+}
+// ขาสำหรับคิด "เทรดจริง" ของโพย: ขาที่อยู่ในโพยตอนนี้ + ขาที่เคยซื้อในโพยนี้แล้วย้ายออก (นับเฉพาะวันที่ซื้อ)
+function histLegs(scope, legs) {
+  const n = /^s?[123]$/.test(String(scope)) ? +String(scope).slice(-1) : 0;
+  if (S.share || !S.bets?.size || !(n || scope === 'trade' || scope === 'cut')) return legs;
+  const have = new Set(legs.map(l => l.id)), md = scope === 'cut' ? 'cut' : 'rest', ids = new Set([...S.bets.values()].filter(b => b.mode === md && (!n || b.slip === n)).map(b => b.leg_id));
+  return [...legs.map(l => n ? { ...l, betSlip: n } : l), ...S.legs.filter(l => ids.has(l.id) && !have.has(l.id)).map(l => ({ ...(md === 'cut' ? cutLeg(l) : l), betSlip: n || undefined, onlyBets: true }))];
+}
 async function loadBase() {
   setSync('กำลังโหลด…');
   await reloadLegs();
@@ -305,8 +339,9 @@ async function loadBase() {
   for (const r of [l, st, uf]) if (r.error) throw r.error;
   S.lots = l.data; if (st.data) S.settings = st.data;
   S.formulas = uf.data; E.setCustom(uf.data);
-  const ex = await sb.from('extra_cuts').select('leg_id,draw_date,nums').eq('user_id', S.user.id).gte('draw_date', addDays(todayBKK(), -400));
+  const ex = await fetchRows(() => sb.from('extra_cuts').select('leg_id,draw_date,nums').eq('user_id', S.user.id).gte('draw_date', addDays(todayBKK(), -400)).order('draw_date').order('leg_id'));
   S.extra = new Map(); if (!ex.error) for (const r of ex.data) if (r.nums?.length) S.extra.set(r.leg_id + '|' + r.draw_date, new Set(r.nums));
+  S.bets = new Map(); S.betDays = new Set(); await loadBets(addDays(todayBKK(), -400));
   S.trials = []; await loadTrials(); await loadSets(); LAST_SYNC = Date.now();
   const from = addDays(todayBKK(), -60);
   const rows = await fetchAllPages(from, null);
@@ -338,24 +373,27 @@ function missingYesterday(lotId, d) {
   for (let k = 1; k <= 4; k++) if (resultOn(lotId, addDays(y, -7 * k))) return y;
   return null;
 }
-function evalLeg(leg, d, formula = formulaOn(leg, d)) {
+function evalLeg(leg, d, formula = formulaOn(leg, d), useBet = false) {
+  const bet = useBet ? betOf(leg, d) : null; if (bet) formula = bet.formula;
   const h = histFor(leg, d);
-  const cut0 = E.cutNumbers(formula, h);
+  const cut0 = bet ? new Set(leg.mode === 'cut' ? bet.set : Array.from({ length: 100 }, (_, i) => E.pad(i)).filter(k => !bet.set.has(k))) : E.cutNumbers(formula, h);
   if (!cut0) return null;
   const CUTM = leg.mode === 'cut';
-  const extra = CUTM ? null : S.extra.get(leg.id + '|' + d) || null;
+  const extra = CUTM ? null : bet ? (bet.extra ? new Set(bet.extra.split(' ')) : null) : S.extra.get(leg.id + '|' + d) || null;
   const cut = extra ? new Set([...cut0, ...extra]) : cut0;
-  const missing = missingYesterday(leg.lottery_id, d);
-  const n = cut.size, buy = CUTM ? n : 100 - n;
-  const skip = CUTM && (n === 0 || n > CUT_MAX);   // ตัวตัดเกิน 30 หรือไม่มี → ไม่เล่นวันนั้น
+  const missing = bet ? null : missingYesterday(leg.lottery_id, d);
+  const n = cut.size, buy = CUTM ? n : 100 - n, stake = bet ? bet.stake : +S.settings.stake, payout = bet ? bet.payout : +S.settings.payout;
+  const skip = !bet && CUTM && (n === 0 || n > CUT_MAX);   // ตัวตัดเกิน 30 หรือไม่มี → ไม่เล่นวันนั้น
   const r = resultOn(leg.lottery_id, d);
   const val = r ? (leg.side === 'บน' ? r.t : r.b) : null;
   const val3 = r && leg.side === 'บน' ? r.t3 : null;
   const hit = val != null ? (CUTM ? cut.has(val) : !cut.has(val)) : null;
-  const unit = val != null && !skip ? (hit ? +S.settings.payout - buy : -buy) : null;
+  const unit = val != null && !skip ? (hit ? payout - buy : -buy) : null;
+  // วันที่ปิดโพยแล้ว ขาที่ไม่ได้กด "ซื้อแล้ว" ไม่นับ (วันนี้นับว่าไม่ได้ซื้อเมื่อผลออกแล้ว)
+  const unbought = useBet && !bet && (leg.trade || CUTM) && dayClosed(d, leg.mode) && (val != null || d < todayBKK());
   const arr = S.byLot.get(leg.lottery_id) || [], pi = lowerBound(arr, d) - 1, pr = pi >= 0 ? arr[pi] : null;
   const last = pr ? (leg.side === 'บน' ? (pr.t3 || pr.t) : pr.b) : '';
-  return { formula, cut, extra, missing, mode: CUTM ? 'cut' : 'rest', skip, n, buy: skip ? 0 : buy, val, val3, last, hit, unit, profit: unit == null ? null : unit * +S.settings.stake };
+  return { formula, cut, extra, missing, mode: CUTM ? 'cut' : 'rest', skip, n, buy: skip ? 0 : buy, val, val3, last, hit, unit, stake, bet, unbought, profit: unit == null || unbought ? null : unit * stake };
 }
 // backtest ทุกงวดของขา ใช้สูตรที่ให้มา คืนรายการ {d, n, hit, unit}
 function backtestLeg(leg, formula = leg.formula, from = '0000', to = '9999', noExtra = false) {
@@ -367,6 +405,15 @@ function backtestLeg(leg, formula = leg.formula, from = '0000', to = '9999', noE
   for (let i = 1; i < arr.length; i++) {
     const d = arr[i].d;
     if (d < from || d > to) continue;
+    if (per) {
+      const bet = noExtra ? null : betOf(leg, d);
+      if (bet) {   // ซื้อจริง: ใช้เลข ราคา อัตราจ่ายที่ล็อกไว้
+        if (leg.betSlip && bet.slip !== leg.betSlip) continue;
+        const k = bet.set.size, hit = bet.set.has(arr[i][own]);
+        out.push({ d, n: leg.mode === 'cut' ? k : 100 - k, hit, unit: (hit ? bet.payout - k : -k) * bet.stake / +S.settings.stake, bet: true }); continue;
+      }
+      if (leg.onlyBets || (!noExtra && (leg.trade || leg.mode === 'cut') && dayClosed(d, leg.mode))) continue;
+    }
     const h = [];
     for (let j = i - 1; j >= 0 && h.length < HD(); j--) h.push([arr[j][own], arr[j][oth]]);
     let LL = L; if (per) { const f = formulaOn(leg, d); if (!pc.has(f)) pc.set(f, E.parseFormula(f)); LL = pc.get(f); }
@@ -432,12 +479,14 @@ async function viewToday() {
   const asTable = S.todayView === 'table';
   const need = addDays((asTable ? d.slice(0, 4) + '-01' : d.slice(0, 7)) + '-01', -30);
   if (!(S.fullLoaded || (S.loadedFrom && need >= S.loadedFrom))) { $('#app').innerHTML = '<div class="card muted">กำลังโหลดผลย้อนหลัง…</div>'; await ensureFrom(need); }
-  const legs = legsSorted(todayLegs());
-  const ev = legs.map(leg => ({ leg, e: evalLeg(leg, d, d >= todayBKK() ? viewFormula(leg) : formulaOn(leg, d)) }));
+  let tl = todayLegs();
+  if (!S.share && S.filter !== 'all' && S.filter !== 'cut' && dayClosed(d)) { const n = +S.filter || 0; tl = S.legs.filter(l => { const b = betOf(l, d); return b ? !n || b.slip === n : tl.includes(l); }); }
+  const legs = legsSorted(tl);
+  const ev = legs.map(leg => ({ leg, e: evalLeg(leg, d, d >= todayBKK() ? viewFormula(leg) : formulaOn(leg, d), !S.share) }));
   // สถิติคิดตามขาที่แสดงอยู่ (เปลี่ยนตามตัวกรอง)
   const shown = ev.filter(x => x.e && !x.e.missing);
   const waiting = ev.filter(x => x.e && x.e.missing);
-  const invest = shown.reduce((s, x) => s + x.e.buy * S.settings.stake, 0);
+  const invest = shown.reduce((s, x) => s + (x.e.unbought ? 0 : x.e.buy * x.e.stake), 0);
   // เตือนขาที่ผิดติดกัน (นับถึงวานนี้)
   if (+S.settings.streak_alert > 0) for (const x of ev) {
     if (!x.e) continue; let n = 0;
@@ -446,15 +495,16 @@ async function viewToday() {
     x.e.streak = n;
   }
   for (const x of shown) x.e.risk = S.share ? null : lossRisk(x.leg, x.e, d);
-  const rk = shown.filter(x => x.e.risk && x.e.val == null);           // ขาที่ยังรอผล
+  const rk = shown.filter(x => x.e.risk && x.e.val == null && !x.e.unbought);           // ขาที่ยังรอผล
   const expLose = rk.reduce((s, x) => s + x.e.risk.p, 0), expNow = rk.reduce((s, x) => s + x.e.risk.pNow, 0), noLose = rk.reduce((s, x) => s * (1 - x.e.risk.p), 1);
-  const expMoney = rk.reduce((s, x) => s + x.e.buy * S.settings.stake * x.e.risk.p, 0);
-  const done = shown.filter(x => x.e.val != null);
+  const expMoney = rk.reduce((s, x) => s + x.e.buy * x.e.stake * x.e.risk.p, 0);
+  const done = shown.filter(x => x.e.val != null && !x.e.unbought);
   const pday = done.reduce((s, x) => s + x.e.profit, 0);
   const wrong = done.filter(x => !x.e.hit).length;
   const ym = d.slice(0, 7);
   let pmonth = 0;
-  for (const x of shown) for (const r of backtestLeg(x.leg, HIST, ym + '-01', d)) pmonth += r.unit * S.settings.stake;
+  const canLock = !S.share && S.filter !== 'all' && d <= addDays(todayBKK(), 1), locked = shown.filter(x => x.e.bet), toLock = canLock ? shown.filter(x => !x.e.bet && !x.e.skip && x.e.buy) : [];
+  for (const l of S.share ? shown.map(x => x.leg) : histLegs(S.filter, S.filter === 'all' ? shown.map(x => x.leg) : todayLegs())) for (const r of backtestLeg(l, HIST, ym + '-01', d)) pmonth += r.unit * S.settings.stake;
   const isToday = d === todayBKK();
   const fbtn = (v, t) => `<button data-f="${v}" class="${String(S.filter) === String(v) ? 'on' : ''}">${t}</button>`;
   const slipsUsed = [1, 2, 3].filter(n => S.legs.some(l => l.trade && (l.slip || 1) === n));
@@ -484,6 +534,9 @@ async function viewToday() {
       ${rk.length ? `<div class="stat"><div class="k">โอกาสแพ้ (${rk.length} ขาที่รอผล)</div><div class="v">~${expLose.toFixed(1)} <span style="font-size:13px;font-family:Sarabun">ขา</span></div>
         <div style="font-size:11px;color:#7a7468;line-height:1.35">จากสถิติ 100 วัน · ตามเลขที่ซื้อ ~${expNow.toFixed(1)} ขา<br>ไม่แพ้เลยสักขา ${pct(noLose)} · ขาที่แพ้เสียรวมราว ${fmt0(expMoney)} บาท</div></div>` : ''}
     </div>
+    ${canLock && (toLock.length || locked.length) ? `<div class="card" style="padding:9px 12px;${locked.length && !toLock.length ? 'background:#eef8f1' : ''}"><div class="row" style="justify-content:space-between;gap:8px">
+      <span class="small">${locked.length ? `<b style="color:#1e6b34">✓ ซื้อแล้ว ${locked.length} ขา</b> · ${fmt0(locked.reduce((a, x) => a + x.e.buy * x.e.stake, 0))} บาท${toLock.length ? ` <span class="warn">· อีก ${toLock.length} ขายังไม่กด จะไม่ถูกนับ</span>` : ''}` : '<span class="muted">ซื้อครบแล้วกดปุ่มนี้ เพื่อล็อกโพยเป็นยอดจริง</span>'}</span>
+      ${toLock.length ? `<button class="btn sm pri" id="lockall">✓ ซื้อแล้ว ${toLock.length} ขา</button>` : ''}</div>${S.betsErr ? '<div class="neg" style="font-size:11.5px">ยังใช้ไม่ได้ ต้องรันไฟล์ SQL ปิดโพยใน Supabase ก่อน</div>' : ''}</div>` : ''}
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
       ${S.share ? '<span></span>' : `<div class="seg" id="fl" style="flex-wrap:wrap">${fbtn('trade', 'ที่เทรดทั้งหมด')}${S.isAdmin && S.legs.some(l => l.cut_trade) ? fbtn('cut', '✂ ซื้อตัวตัด') : ''}${slipsUsed.length > 1 ? slipsUsed.map(n => fbtn(n, esc(slipName(n)))).join('') : ''}${fbtn('all', `ทุกขา (${activeLegs().length})`)}</div>`}
       <div class="row" style="gap:6px">${S.share ? '' : '<button class="btn sm" id="gosets">ชุดสูตร</button>'}${S.share || S.filter === 'cut' || !S.legs.some(l => l.trade) ? '' : `<button class="btn sm ${S.moveMode ? 'pri' : ''}" id="movemode">${S.moveMode ? '✓ เสร็จ' : '⇄ ย้ายโพย'}</button>`}<button class="btn sm" id="copyall">คัดลอกโพย</button></div>
@@ -493,6 +546,12 @@ async function viewToday() {
     <p class="hint">โอกาสแพ้ = สูตรนี้แพ้กี่ % ใน 100 วันล่าสุด · ตามเลขที่ซื้อวันนี้ = เลขที่ไม่ได้ซื้อ ÷ 100 ถ้าสองค่าต่างกันมาก ให้ระวังว่าสูตรถูกเลือกจากช่วงที่ผลดีพอดี · "หลังผิด…ติด" = เคยแพ้ต่อกี่ % ในสถานการณ์เดียวกัน (ตัวเลขในวงเล็บคือจำนวนครั้ง ยิ่งน้อยยิ่งเชื่อถือได้น้อย)<br>เลขสีเขียว = เลขที่ซื้อ · เลขขีดฆ่า = Cut Number · กรอบดำ = ผลที่ออก · ขาที่เลยเวลาออกผลวันนี้จะจางลง · กำไรคิดที่ ${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout}</p>`;
   markPast();
   bindImport();
+  const redrawT = () => { const y = scrollY; return viewToday().then(() => scrollTo(0, y)); };
+  if ($('#lockall')) $('#lockall').onclick = async (ev2) => { const bt = ev2.currentTarget, lt = toLock.filter(x => x.e.val != null).length;
+    if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = `ยืนยัน ${fmt0(toLock.reduce((a, x) => a + x.e.buy * x.e.stake, 0))} บาท?${lt ? ` (ผลออกแล้ว ${lt} ขา)` : ''}`; return; }
+    bt.disabled = true; if (await lockBets(toLock, d)) { S.cutEdit = null; toast(`ล็อก ${toLock.length} ขาแล้ว`); } redrawT(); };
+  $$('[data-lock]').forEach(bt => bt.onclick = async (ev2) => { ev2.stopPropagation(); const x = ev.find(v => v.leg.id === +bt.dataset.lock); bt.disabled = true; if (await lockBets([x], d)) { S.cutEdit = null; toast('ล็อกแล้ว'); } redrawT(); });
+  $$('[data-unlock]').forEach(bt => bt.onclick = async (ev2) => { ev2.stopPropagation(); if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = 'ยืนยันยกเลิก?'; return; } const x = ev.find(v => v.leg.id === +bt.dataset.unlock); if (await unlockBet(x.leg, d)) toast('ยกเลิกการล็อกแล้ว'); redrawT(); });
   if ($('#gosets')) $('#gosets').onclick = () => { ST.view = 'sets'; store.set('tn_sview', 'sets'); location.hash = '#stats'; };
   // โหลดผลย้อนหลังให้ครบ 100 วันเบื้องหลังให้สถิติโอกาสแพ้ครบ แล้ววาดใหม่ครั้งเดียว
   const yr = addDays(d, -RISK_DAYS - 30);
@@ -529,7 +588,7 @@ async function viewToday() {
   });
   for (const id of S.histOpen) { const box = $(`#hist-${id}`), leg = S.legs.find(l => l.id === id); if (box && leg) box.innerHTML = histPanel(leg, d); }
   $('#copyall').onclick = () => {
-    const lines = shown.filter(x => !x.e.skip).map(x => { const lot = lotOf(x.leg.lottery_id); return `${lot.draw_time} ${lot.name} ${x.leg.side} (${x.e.buy} ตัว x${S.settings.stake})\n${buyList(x.e).join(' ')}`; });
+    const lines = shown.filter(x => !x.e.skip).map(x => { const lot = lotOf(x.leg.lottery_id); return `${lot.draw_time} ${lot.name} ${x.leg.side} (${x.e.buy} ตัว x${x.e.stake})\n${buyList(x.e).join(' ')}`; });
     const title = S.share ? S.share.name : S.filter === 'cut' ? 'โพยซื้อตัวตัด' : S.filter === 'all' ? 'ทุกขา' : S.filter === 'trade' ? 'โพย' : slipName(S.filter);
     copyText(`${title} ${thDate(d)}\n\n` + lines.join('\n\n') + (waiting.length ? `\n\n(ยังไม่รวม ${waiting.length} ขาที่รอผลวานนี้)` : ''));
   };
@@ -584,9 +643,9 @@ function todayTable(ev, d) {
       <td style="${c};text-align:left;white-space:normal;min-width:260px;max-width:420px;font-family:var(--mono);font-size:12.5px;line-height:1.45;cursor:pointer" ${e.missing ? '' : `data-rowcopy="${x.leg.id}" data-what="cut"`} title="แตะเพื่อคัดลอก Cut Number">${cutTxt}</td>
       <td style="${c};text-align:center;font-family:var(--mono)">${e.missing ? '' : e.n + (e.extra ? `<div class="small" style="color:#d93025">+${e.extra.size}</div>` : '')}</td>
       <td style="${c};text-align:center;font-family:var(--mono);font-weight:700;cursor:pointer;${e.buy > S.settings.max_buy ? 'color:#9a6400' : ''}" data-rowcopy="${x.leg.id}" data-what="buy" title="แตะเพื่อคัดลอกเลขซื้อ">${e.missing ? '' : e.buy}</td>
-      <td style="${c};font-family:var(--mono)">${e.missing ? '' : fmt0(e.buy * st)}${e.streak >= +S.settings.streak_alert && +S.settings.streak_alert > 0 ? `<div class="chip" style="background:#fdecea;color:#b3261e;font-family:Sarabun">ผิดติด ${e.streak}</div>` : ''}</td>
+      <td style="${c};font-family:var(--mono)">${e.missing ? '' : fmt0(e.buy * e.stake)}${e.bet ? '<div class="small" style="color:#1e6b34;font-family:Sarabun">✓ ซื้อแล้ว</div>' : ''}${e.streak >= +S.settings.streak_alert && +S.settings.streak_alert > 0 ? `<div class="chip" style="background:#fdecea;color:#b3261e;font-family:Sarabun">ผิดติด ${e.streak}</div>` : ''}</td>
       <td style="${c};text-align:center">${e.val == null ? '<span class="muted small">รอผล</span>' : `<span class="res ${e.hit ? 'win' : 'lose'}" style="font-size:14px">${show3(e.val, e.val3)}</span>`}</td>
-      <td style="${c};font-family:var(--mono);font-weight:700" class="${cls(e.profit || 0)}">${e.profit == null ? '' : fmt(e.profit)}</td>
+      <td style="${c};font-family:var(--mono);font-weight:700" class="${cls(e.profit || 0)}">${e.unbought ? '<span class="muted small" style="font-family:Sarabun;font-weight:400">ไม่ได้ซื้อ</span>' : e.profit == null ? '' : fmt(e.profit)}</td>
       <td style="${c};font-family:var(--mono)" class="${cls(pm)}">${fmt(pm * st)}</td>
       <td style="${c};font-family:var(--mono)" class="${cls(py)}">${fmt(py * st)}</td></tr>`;
   }).join('');
@@ -647,7 +706,7 @@ async function refreshShared() {
   if (OPT.busy || document.activeElement?.matches('input,textarea,select')) return;
   LAST_SYNC = Date.now();
   try {
-    await reloadLegs(); await loadTrials(); await loadSets();
+    await reloadLegs(); await loadBets(addDays(todayBKK(), -7)); await loadTrials(); await loadSets();
     const v = (location.hash || '#today').slice(1);
     if (v === 'today' || v === '' || (v === 'stats' && ['trial', 'sum', 'legs'].includes(ST.view))) { const y = scrollY; await (views[v] || viewToday)(); scrollTo(0, y); }
   } catch (e) { console.warn('refresh', e); }
@@ -794,15 +853,15 @@ function legCard(leg, e) {
   if (!e) return `<div class="leg ${leg.trade ? '' : 'off'}"><div class="hd"><div class="tm">${tm(lot)}</div><div><div class="nm">${esc(lot.name)}<span class="sd">${leg.side}</span></div><div class="sub">ยังไม่มีผลย้อนหลังให้คำนวณ</div></div><div></div></div></div>`;
   const over = e.buy > S.settings.max_buy;
   const st = e.val == null ? '<span class="res wait">รอผล</span>' : `<span class="res ${e.hit ? 'win' : 'lose'}">${show3(e.val, e.val3)}</span>`;
-  const pf = e.missing && e.profit == null ? '' : e.profit == null ? `<div class="pf muted">ลงทุน ${fmt0(e.buy * S.settings.stake)}</div>` : `<div class="pf ${cls(e.profit)}">${fmt(e.profit)}</div>`;
-  const editing = S.cutEdit === leg.id && !S.share;
+  const pf = e.unbought ? '<div class="pf muted">ไม่ได้ซื้อ</div>' : e.missing && e.profit == null ? '' : e.profit == null ? `<div class="pf muted">ลงทุน ${fmt0(e.buy * e.stake)}</div>` : `<div class="pf ${cls(e.profit)}">${fmt(e.profit)}</div>`;
+  const editing = S.cutEdit === leg.id && !S.share && !e.bet;
   let grid = '';
   for (let i = 0; i < 100; i++) { const k = E.pad(i); grid += `<span class="${e.mode === 'cut' ? (e.cut.has(k) && !e.skip ? 'b' : 'c') : e.extra?.has(k) ? 'x' : e.cut.has(k) ? 'c' : 'b'}${k === e.val ? ' r' : ''}"${editing ? ` data-num="${k}" data-leg="${leg.id}"` : ''}>${k}</span>`; }
   const exN = e.extra ? e.extra.size : 0;
   return `<div class="leg ${leg.trade ? '' : 'off'} ${S.open.has(leg.id) ? 'open' : ''}" data-id="${leg.id}" data-time="${esc(lot.draw_time || '')}" style="border-left:6px solid ${mktColor(leg, STRIPES)};background:${mktColor(leg, ROW_COLORS.map(c => lighten(c, 0.55)))}">
     <div class="hd">
       <div class="tm">${tm(lot)}</div>
-      <div><div class="nm">${esc(lot.name)}<span class="sd">${leg.side}</span>${leg.trade && !S.share && S.legs.some(l => l.trade && (l.slip || 1) !== (leg.slip || 1)) ? `<span class="sd" style="background:#e9e2f7;color:#5b3a99">${esc(slipName(leg.slip || 1))}</span>` : ''}</div>
+      <div><div class="nm">${esc(lot.name)}<span class="sd">${leg.side}</span>${leg.trade && !S.share && S.legs.some(l => l.trade && (l.slip || 1) !== (leg.slip || 1)) ? `<span class="sd" style="background:#e9e2f7;color:#5b3a99">${esc(slipName(e.bet?.slip || leg.slip || 1))}</span>` : ''}${e.bet ? `<span class="sd" style="background:#e6f4ea;color:#1e6b34">✓ ซื้อแล้ว${e.bet.late ? ' (ลงหลังผลออก)' : ''}</span>` : ''}</div>
         ${leg.trade && !S.share && S.moveMode ? `<div class="row" style="margin:4px 0 2px;gap:6px"><span class="small muted">ย้ายไป</span>${slipSeg(leg)}</div>` : ''}
         <div class="sub">${e.missing ? `<span class="warn">⚠ ยังไม่ลงผล ${thDate(e.missing, { day: 'numeric', month: 'short' })} — ยังไม่แสดง Cut</span>` : e.mode === 'cut' ? (e.skip ? `<span class="warn">ตัวตัด ${e.n} ตัว ${e.n ? 'เกิน ' + CUT_MAX : ''} — ไม่เล่นวันนี้</span> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}` : `<b style="color:#6d3fae">✂ ซื้อตัวตัด ${e.n} ตัว</b> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`) : `ตัด ${e.n}${exN ? ` <span style="color:#d93025">(+${exN} ตัดเอง)</span>` : ''} · ซื้อ <b class="${over ? 'warn' : ''}">${e.buy}</b> ตัว${over ? ' ⚠' : ''} · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`}
           ${e.streak >= +S.settings.streak_alert && +S.settings.streak_alert > 0 ? `<span class="chip" style="background:#fdecea;color:#b3261e">ผิดติด ${e.streak}</span>` : ''}${backupChip(leg)}</div></div>
@@ -821,7 +880,8 @@ function legCard(leg, e) {
       <div class="row" style="margin-top:10px">
         ${e.missing ? '' : `<button class="btn sm pri" data-copy="buy" data-id="${leg.id}">คัดลอกเลขซื้อ (${e.buy})</button>
         ${e.mode === 'cut' ? '' : `<button class="btn sm" data-copy="cut" data-id="${leg.id}">คัดลอก Cut (${e.n})</button>`}
-        ${S.share || editing || e.mode === 'cut' ? '' : `<button class="btn sm" data-exedit="${leg.id}" style="color:#b3261e">✂ ตัดเพิ่ม${exN ? ` (${exN})` : ''}</button>`}`}
+        ${S.share || S.date > addDays(todayBKK(), 1) || e.skip ? '' : e.bet ? `<button class="btn sm ghost" data-unlock="${leg.id}">ยกเลิกซื้อแล้ว</button>` : leg.trade || e.mode === 'cut' ? `<button class="btn sm" data-lock="${leg.id}" style="color:#1e6b34">✓ ซื้อแล้ว</button>` : ''}
+        ${S.share || editing || e.bet || e.mode === 'cut' ? '' : `<button class="btn sm" data-exedit="${leg.id}" style="color:#b3261e">✂ ตัดเพิ่ม${exN ? ` (${exN})` : ''}</button>`}`}
         <button class="btn sm ${S.histOpen.has(leg.id) ? 'pri' : ''}" data-hist="${leg.id}">ผลย้อนหลัง</button>
       </div>
       ${backupBox(leg, S.date)}
@@ -1650,7 +1710,7 @@ async function viewLegDays() {
   const ym = ST.ym || today.slice(0, 7);
   const from = ym + '-01', nd = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate(), to = `${ym}-${E.pad(nd)}`;
   await needFrom(addDays(from, -40));
-  const legs = legsSorted(scopeLegs());
+  const legs = legsSorted(histLegs(ST.scope, scopeLegs()));
   const dayTot = new Array(nd + 1).fill(0), dayHas = new Array(nd + 1).fill(false);
   const rows = legs.map(leg => {
     const m = new Array(nd + 1).fill(null); let tot = 0, n = 0, w = 0;
@@ -1704,7 +1764,7 @@ async function viewCalendar() {
   const today = todayBKK();
   const y = ST.year || +today.slice(0, 4);
   await needFrom(addDays(`${y}-01-01`, -40));
-  const legs = scopeLegs();
+  const legs = histLegs(ST.scope, scopeLegs());
   const grid = Array.from({ length: 32 }, () => new Array(13).fill(null));
   for (const leg of legs) for (const x of backtestLeg(leg, HIST, `${y}-01-01`, `${y}-12-31`)) {
     const m = +x.d.slice(5, 7), d = +x.d.slice(8);
@@ -1766,9 +1826,9 @@ async function viewSummary() {
   }
   const ranges = { '30': ['30 วัน', addDays(today, -29)], '90': ['90 วัน', addDays(today, -89)], 'ytd': ['ปีนี้', today.slice(0, 4) + '-01-01'], '365': ['1 ปี', addDays(today, -364)], 'all': ['ทั้งหมด', '0000'] };
   const from = ranges[ST.range][1];
-  const legs = scopeLegs();
+  const legs = histLegs(ST.scope, scopeLegs());
   // เทรดจริง = สูตรตามประวัติของวันนั้น + เลขตัดเพิ่มเอง · สูตรปัจจุบัน = ถ้าใช้สูตรที่ตั้งไว้ตอนนี้ตลอดช่วง
-  const rows = legs.map(leg => { const bt = backtestLeg(leg, HIST, from, today), b1 = leg.formula ? backtestLeg(leg, leg.formula, from, today, true) : [], b2 = leg.formula ? backtestLeg(leg, leg.formula, from, today) : [];
+  const rows = legs.map(leg => { const bt = backtestLeg(leg, HIST, from, today), b1 = leg.formula && !leg.onlyBets ? backtestLeg(leg, leg.formula, from, today, true) : [], b2 = leg.formula && !leg.onlyBets ? backtestLeg(leg, leg.formula, from, today) : [];
     const bc = ST.ovx ? b2 : b1;   // ชุดที่เลือกไปเทียบในกราฟและตาราง
     return { leg, lot: lotOf(leg.lottery_id), bt, bc, b1, b2, s: summarize(bt), c: summarize(bc), c1: summarize(b1), c2: summarize(b2) }; });
   const agg = (k, sk) => {
@@ -1800,13 +1860,14 @@ async function viewSummary() {
       </div>
       <p class="hint" style="margin:8px 0 0">${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout} · ${legs.length} ขา</p>
     </div>
-    <div class="ovg">${[['เทรดจริง', '#0f3d2e', R, `สูตรตามวันนั้น + เลขตัดเพิ่มเอง`, null], ['สูตรปัจจุบัน', '#d9822b', C1, 'สมมติว่าใช้สูตรตอนนี้ตลอดช่วง', 0], ['สูตรปัจจุบัน + ตัดเพิ่ม', '#7a4fb5', C2, `สูตรตอนนี้ + เลขตัดเอง ${exn.n} เลข (${exn.t} ครั้ง)`, 1]].map(([t, col, o, sub, x]) => `<div class="card" ${x == null ? '' : `data-ovx="${x}"`} style="padding:12px;margin:0;border-top:4px solid ${col};${x == null ? '' : 'cursor:pointer;'}${x != null && !!x === !!ST.ovx ? `box-shadow:0 0 0 2px ${col}` : ''}">
+    <div class="ovg">${[['เทรดจริง', '#0f3d2e', R, `วันที่กดซื้อแล้วใช้ยอดล็อก วันอื่นใช้สูตรตามวันนั้น + ตัดเพิ่มเอง`, null], ['สูตรปัจจุบัน', '#d9822b', C1, 'สมมติว่าใช้สูตรตอนนี้ตลอดช่วง', 0], ['สูตรปัจจุบัน + ตัดเพิ่ม', '#7a4fb5', C2, `สูตรตอนนี้ + เลขตัดเอง ${exn.n} เลข (${exn.t} ครั้ง)`, 1]].map(([t, col, o, sub, x]) => `<div class="card" ${x == null ? '' : `data-ovx="${x}"`} style="padding:12px;margin:0;border-top:4px solid ${col};${x == null ? '' : 'cursor:pointer;'}${x != null && !!x === !!ST.ovx ? `box-shadow:0 0 0 2px ${col}` : ''}">
       <b>${t}</b><div style="font-size:11.5px;color:#7a7468">${sub}</div>
       <div style="font-size:22px;margin:4px 0">${m(o.total)}</div>
       <div class="small">ถูก <b>${o.plays ? (o.wins / o.plays * 100).toFixed(1) : 0}%</b> <span class="muted">(${fmt0(o.wins)}/${fmt0(o.plays)})</span></div>
       <div class="small">วันกำไร <b>${o.pos}/${o.days.length}</b></div>
       <div class="small">ติดลบสะสมลึกสุด ${m(o.dd)}</div>${x === 1 ? `<div class="small">ผลของการตัดเพิ่ม ${m(C2.total - C1.total)}</div>` : ''}</div>`).join('')}</div>
     <div class="row small" style="margin:0 4px 8px"><span class="muted">กราฟและตารางเทียบเทรดจริงกับ</span><div class="seg" id="ovs"><button data-x="0" class="${ST.ovx ? '' : 'on'}">สูตรปัจจุบัน</button><button data-x="1" class="${ST.ovx ? 'on' : ''}">+ ตัดเพิ่ม</button></div></div>
+    ${(() => { const L = new Set(), A = new Set(); for (const r of rows) for (const x of r.bt) (x.bet ? L : A).add(x.d); return S.bets?.size ? `<p class="hint" style="margin:0 4px 4px">เทรดจริง: <b style="color:#1e6b34">ซื้อแล้ว (ล็อก) ${L.size} วัน</b>${A.size ? ` · ประมาณจากสูตร ${A.size} วัน` : ''}</p>` : ''; })()}
     <p class="hint" style="margin:0 4px 12px">${hs ? `ประวัติสูตรเริ่ม ${thDate(hs, { day: 'numeric', month: 'short', year: '2-digit' })}${hs > from ? ' — วันก่อนหน้านั้น "เทรดจริง" ใช้สูตรเก่าสุดที่บันทึกไว้คิดแทน จึงเป็นค่าประมาณ' : ''}` : 'ยังไม่มีบันทึกการเปลี่ยนสูตรของขาที่เลือก เทรดจริงกับสูตรปัจจุบันจึงต่างกันแค่เลขตัดเพิ่มเอง'}</p>
     <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">กำไรรายเดือน</h3><span class="small"><span style="color:#0f3d2e">■</span> เทรดจริง <span style="color:${CC}">■</span> ${CN}</span></div>${monthChart2(months, R.byMonth, C.byMonth, CN, CC)}</div>
     <div class="card">
