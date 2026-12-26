@@ -58,6 +58,9 @@ h3{font-size:15.5px;margin:2px 0 8px}
 .leg .nm{font-weight:700}
 .leg .nm .sd{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:4px;background:var(--chip)}
 .leg .sub{font-size:13px;color:var(--mute);margin-top:1px}
+.leg .cutln{font-family:var(--mono);font-size:12.5px;line-height:1.45;color:#12307a;margin-top:2px}
+.leg .cutln s{color:#d93025;opacity:.6}
+.leg.open .cutln{display:none}
 .leg .rt{text-align:right}
 .res{font-family:var(--mono);font-weight:700;font-size:17px;border-radius:8px;padding:2px 7px;display:inline-block;min-width:38px;text-align:center}
 .res.win{background:var(--green-bg);color:var(--green)}
@@ -802,6 +805,7 @@ function legCard(leg, e) {
         ${leg.trade && !S.share && S.moveMode ? `<div class="row" style="margin:4px 0 2px;gap:6px"><span class="small muted">ย้ายไป</span>${slipSeg(leg)}</div>` : ''}
         <div class="sub">${e.missing ? `<span class="warn">⚠ ยังไม่ลงผล ${thDate(e.missing, { day: 'numeric', month: 'short' })} — ยังไม่แสดง Cut</span>` : e.mode === 'cut' ? (e.skip ? `<span class="warn">ตัวตัด ${e.n} ตัว ${e.n ? 'เกิน ' + CUT_MAX : ''} — ไม่เล่นวันนี้</span> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}` : `<b style="color:#6d3fae">✂ ซื้อตัวตัด ${e.n} ตัว</b> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`) : `ตัด ${e.n}${exN ? ` <span style="color:#d93025">(+${exN} ตัดเอง)</span>` : ''} · ซื้อ <b class="${over ? 'warn' : ''}">${e.buy}</b> ตัว${over ? ' ⚠' : ''} · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`}
           ${e.streak >= +S.settings.streak_alert && +S.settings.streak_alert > 0 ? `<span class="chip" style="background:#fdecea;color:#b3261e">ผิดติด ${e.streak}</span>` : ''}${backupChip(leg)}</div>
+        ${e.missing || e.skip || !e.cut.size ? '' : `<div class="cutln">${[...e.cut].sort().map(k => e.extra?.has(k) ? `<s>${k}</s>` : k).join(' ')}</div>`}
         ${S.share ? '' : riskLine(e.risk)}</div>
       <div class="rt">${st}${pf}</div>
     </div>
