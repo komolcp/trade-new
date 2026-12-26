@@ -117,7 +117,8 @@ td.mono,th.mono{font-family:var(--mono)}
 .hint{font-size:13px;color:var(--mute);line-height:1.5}
 .warn{color:#9a6400;font-weight:600}
 svg text{font-family:Sarabun,sans-serif}
-  .ovg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}
+  .ovg{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}
+  @media(max-width:700px){.ovg{grid-template-columns:1fr 1fr}.ovg>:first-child{grid-column:1/-1}}
   .ov2 table{font-size:13px} .ov2 th,.ov2 td{padding:6px 5px}
   @media(max-width:560px){.ov2 table{font-size:11.5px} .ov2 th,.ov2 td{padding:6px 2px;letter-spacing:-.02em}} .ov2 thead th{position:static}
 </style>
@@ -1027,7 +1028,7 @@ function parsePasted(text, fallbackDate) {
 }
 
 // ---------- View: สถิติ ----------
-const ST = { range: store.get('tn_range', '90'), scope: store.get('tn_scope', 'trade'), sort: 'profit', dir: -1, month: null,
+const ST = { ovx: store.get('tn_ovx', false), range: store.get('tn_range', '90'), scope: store.get('tn_scope', 'trade'), sort: 'profit', dir: -1, month: null,
   view: store.get('tn_sview', 'sum'), ym: null, year: null, unit: store.get('tn_unit', 'u') };
 function statsNav() {
   const v = [['sum', 'ภาพรวม'], ['legs', 'รายขา × วัน'], ['cal', 'ปฏิทินปี'], ['opt', 'แนะนำสูตร'], ['trial', `สำรอง${S.trials?.length ? ' (' + S.trials.length + ')' : ''}`], ['sets', `ชุดสูตร${S.sets?.length ? ' (' + S.sets.length + ')' : ''}`], ['extra', '✂ ตัดเพิ่มเอง']];
@@ -1745,8 +1746,9 @@ async function viewSummary() {
   const from = ranges[ST.range][1];
   const legs = scopeLegs();
   // เทรดจริง = สูตรตามประวัติของวันนั้น + เลขตัดเพิ่มเอง · สูตรปัจจุบัน = ถ้าใช้สูตรที่ตั้งไว้ตอนนี้ตลอดช่วง
-  const rows = legs.map(leg => { const bt = backtestLeg(leg, HIST, from, today), bc = leg.formula ? backtestLeg(leg, leg.formula, from, today, true) : [];
-    return { leg, lot: lotOf(leg.lottery_id), bt, bc, s: summarize(bt), c: summarize(bc) }; });
+  const rows = legs.map(leg => { const bt = backtestLeg(leg, HIST, from, today), b1 = leg.formula ? backtestLeg(leg, leg.formula, from, today, true) : [], b2 = leg.formula ? backtestLeg(leg, leg.formula, from, today) : [];
+    const bc = ST.ovx ? b2 : b1;   // ชุดที่เลือกไปเทียบในกราฟและตาราง
+    return { leg, lot: lotOf(leg.lottery_id), bt, bc, b1, b2, s: summarize(bt), c: summarize(bc), c1: summarize(b1), c2: summarize(b2) }; });
   const agg = (k, sk) => {
     const byDay = new Map(), byMonth = new Map();
     for (const r of rows) for (const x of r[k]) byDay.set(x.d, (byDay.get(x.d) || 0) + x.unit * S.settings.stake);
@@ -1754,7 +1756,8 @@ async function viewSummary() {
     for (const d of days) { const v = byDay.get(d), m = d.slice(0, 7); byMonth.set(m, (byMonth.get(m) || 0) + v); run += v; peak = Math.max(peak, run); dd = Math.min(dd, run - peak); }
     return { byDay, byMonth, days, dd, total: run, pos: days.filter(d => byDay.get(d) >= 0).length, plays: rows.reduce((a, r) => a + r[sk].plays, 0), wins: rows.reduce((a, r) => a + r[sk].wins, 0) };
   };
-  const R = agg('bt', 's'), C = agg('bc', 'c');
+  const R = agg('bt', 's'), C1 = agg('b1', 'c1'), C2 = agg('b2', 'c2'), C = ST.ovx ? C2 : C1, CN = ST.ovx ? 'สูตรปัจจุบัน+ตัดเพิ่ม' : 'สูตรปัจจุบัน', CC = ST.ovx ? '#7a4fb5' : '#d9822b';
+  const exn = legs.reduce((a, l) => { for (const [k, v] of S.extra) { const [id, d] = k.split('|'); if (+id === l.id && d >= from && d <= today) { a.t++; a.n += v.size; } } return a; }, { t: 0, n: 0 });
   const days = [...new Set([...R.days, ...C.days])].sort(), months = [...new Set(days.map(d => d.slice(0, 7)))];
   if (!ST.month || !months.includes(ST.month)) ST.month = months[months.length - 1];
   // ประวัติสูตรเริ่มเก็บวันไหน (วันแรกที่มีการเปลี่ยนสูตรของขาที่เลือก)
@@ -1775,23 +1778,24 @@ async function viewSummary() {
       </div>
       <p class="hint" style="margin:8px 0 0">${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout} · ${legs.length} ขา</p>
     </div>
-    <div class="ovg">${[['เทรดจริง', '#0f3d2e', R, `สูตรตามวันนั้น + เลขตัดเพิ่มเอง`], ['สูตรปัจจุบัน', '#d9822b', C, 'สมมติว่าใช้สูตรตอนนี้ตลอดช่วง']].map(([t, col, o, sub]) => `<div class="card" style="padding:12px;margin:0;border-top:4px solid ${col}">
+    <div class="ovg">${[['เทรดจริง', '#0f3d2e', R, `สูตรตามวันนั้น + เลขตัดเพิ่มเอง`, null], ['สูตรปัจจุบัน', '#d9822b', C1, 'สมมติว่าใช้สูตรตอนนี้ตลอดช่วง', 0], ['สูตรปัจจุบัน + ตัดเพิ่ม', '#7a4fb5', C2, `สูตรตอนนี้ + เลขตัดเอง ${exn.n} เลข (${exn.t} ครั้ง)`, 1]].map(([t, col, o, sub, x]) => `<div class="card" ${x == null ? '' : `data-ovx="${x}"`} style="padding:12px;margin:0;border-top:4px solid ${col};${x == null ? '' : 'cursor:pointer;'}${x != null && !!x === !!ST.ovx ? `box-shadow:0 0 0 2px ${col}` : ''}">
       <b>${t}</b><div style="font-size:11.5px;color:#7a7468">${sub}</div>
       <div style="font-size:22px;margin:4px 0">${m(o.total)}</div>
       <div class="small">ถูก <b>${o.plays ? (o.wins / o.plays * 100).toFixed(1) : 0}%</b> <span class="muted">(${fmt0(o.wins)}/${fmt0(o.plays)})</span></div>
       <div class="small">วันกำไร <b>${o.pos}/${o.days.length}</b></div>
-      <div class="small">ติดลบสะสมลึกสุด ${m(o.dd)}</div></div>`).join('')}</div>
-    <p class="hint" style="margin:0 4px 12px">${hs ? `ประวัติสูตรเริ่ม ${thDate(hs, { day: 'numeric', month: 'short', year: '2-digit' })}${hs > from ? ' — วันก่อนหน้านั้น "เทรดจริง" ใช้สูตรเก่าสุดที่บันทึกไว้คิดแทน จึงเป็นค่าประมาณ' : ''}` : 'ยังไม่มีบันทึกการเปลี่ยนสูตรของขาที่เลือก ทั้งสองแบบจึงต่างกันแค่เลขตัดเพิ่มเอง'}</p>
-    <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">กำไรรายเดือน</h3><span class="small"><span style="color:#0f3d2e">■</span> เทรดจริง <span style="color:#d9822b">■</span> สูตรปัจจุบัน</span></div>${monthChart2(months, R.byMonth, C.byMonth)}</div>
+      <div class="small">ติดลบสะสมลึกสุด ${m(o.dd)}</div>${x === 1 ? `<div class="small">ผลของการตัดเพิ่ม ${m(C2.total - C1.total)}</div>` : ''}</div>`).join('')}</div>
+    <div class="row small" style="margin:0 4px 8px"><span class="muted">กราฟและตารางเทียบเทรดจริงกับ</span><div class="seg" id="ovs"><button data-x="0" class="${ST.ovx ? '' : 'on'}">สูตรปัจจุบัน</button><button data-x="1" class="${ST.ovx ? 'on' : ''}">+ ตัดเพิ่ม</button></div></div>
+    <p class="hint" style="margin:0 4px 12px">${hs ? `ประวัติสูตรเริ่ม ${thDate(hs, { day: 'numeric', month: 'short', year: '2-digit' })}${hs > from ? ' — วันก่อนหน้านั้น "เทรดจริง" ใช้สูตรเก่าสุดที่บันทึกไว้คิดแทน จึงเป็นค่าประมาณ' : ''}` : 'ยังไม่มีบันทึกการเปลี่ยนสูตรของขาที่เลือก เทรดจริงกับสูตรปัจจุบันจึงต่างกันแค่เลขตัดเพิ่มเอง'}</p>
+    <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">กำไรรายเดือน</h3><span class="small"><span style="color:#0f3d2e">■</span> เทรดจริง <span style="color:${CC}">■</span> ${CN}</span></div>${monthChart2(months, R.byMonth, C.byMonth, CN, CC)}</div>
     <div class="card">
       <div class="row" style="justify-content:space-between"><h3 style="margin:0">รายวัน</h3>
         <select id="mon">${months.slice().reverse().map(m => `<option value="${m}" ${m === ST.month ? 'selected' : ''}>${thDate(m + '-01', { month: 'long', year: 'numeric' })}</option>`).join('')}</select></div>
-      ${dayTable2(days.filter(d => d.startsWith(ST.month)), R.byDay, C.byDay)}
+      ${dayTable2(days.filter(d => d.startsWith(ST.month)), R.byDay, C.byDay, CN, CC)}
     </div>
     <div class="card" style="padding:10px">
       <h3 style="margin:4px 4px 8px">รายขา (${rows.length})</h3>
       <div class="tbl"><table>
-        <thead><tr>${th('name', 'ขา')}${th('profit', 'เทรดจริง')}${th('rate', 'ถูก%')}${th('cur', 'สูตรปัจจุบัน')}${th('crate', 'ถูก%')}${th('diff', 'ต่าง')}${th('plays', 'งวด')}${th('maxL', 'ผิดติดสูงสุด')}${th('curL', 'ผิดติดล่าสุด')}</tr></thead>
+        <thead><tr>${th('name', 'ขา')}${th('profit', 'เทรดจริง')}${th('rate', 'ถูก%')}${th('cur', CN)}${th('crate', 'ถูก%')}${th('diff', 'ต่าง')}${th('plays', 'งวด')}${th('maxL', 'ผิดติดสูงสุด')}${th('curL', 'ผิดติดล่าสุด')}</tr></thead>
         <tbody>${rows.map(r => `<tr><td><span class="muted" style="font-family:var(--mono);font-size:12px">${tm(r.lot)}</span> ${esc(r.lot.name)} <b>${r.leg.side}</b>${r.leg.trade ? ' ●' : ''}</td>
           <td>${m(r.s.profit)}</td><td class="mono">${(r.s.rate * 100).toFixed(0)}</td><td>${m(r.c.profit)}</td><td class="mono">${(r.c.rate * 100).toFixed(0)}</td>
           <td class="mono muted">${fmt(r.c.profit - r.s.profit)}</td><td class="mono">${r.s.plays}</td>
@@ -1802,21 +1806,23 @@ async function viewSummary() {
   bindStatsNav();
   $$('th[data-s]').forEach(h => h.onclick = () => { const k = h.dataset.s; ST.dir = ST.sort === k ? -ST.dir : -1; ST.sort = k; viewStats(); });
   $('#mon').onchange = (e) => { ST.month = e.target.value; viewStats(); };
+  const pickX = async (v) => { if (!!+v === !!ST.ovx) return; ST.ovx = !!+v; store.set('tn_ovx', ST.ovx); const y = scrollY; await viewSummary(); scrollTo(0, y); };
+  $$('#ovs button').forEach(b => b.onclick = () => pickX(b.dataset.x)); $$('[data-ovx]').forEach(b => b.onclick = () => pickX(b.dataset.ovx));
 }
 // กราฟรายเดือน 2 แท่งต่อเดือน (เทรดจริง / สูตรปัจจุบัน) · ต่ำกว่าเส้น = ขาดทุน
-function monthChart2(months, A, B) {
+function monthChart2(months, A, B, bn, bc) {
   if (!months.length) return '<p class="muted">ยังไม่มีข้อมูล</p>';
   const max = Math.max(1, ...months.flatMap(x => [Math.abs(A.get(x) || 0), Math.abs(B.get(x) || 0)])), gw = Math.max(44, Math.min(90, 320 / months.length)), W = Math.max(320, months.length * gw), g = W / months.length, bw = Math.min(20, g / 2 - 5), mid = 90;
   let o = `<div style="overflow-x:auto"><svg width="${W}" height="202" viewBox="0 0 ${W} 202"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#cfc9bc"/>`;
-  months.forEach((x, i) => { const c = i * g + g / 2; [[A, '#0f3d2e', c - bw - 1, 'เทรดจริง'], [B, '#d9822b', c + 1, 'สูตรปัจจุบัน']].forEach(([M, col, px, t]) => { const v = M.get(x) || 0, h = Math.max(1, Math.abs(v) / max * 80);
+  months.forEach((x, i) => { const c = i * g + g / 2; [[A, '#0f3d2e', c - bw - 1, 'เทรดจริง'], [B, bc, c + 1, bn]].forEach(([M, col, px, t]) => { const v = M.get(x) || 0, h = Math.max(1, Math.abs(v) / max * 80);
       o += `<rect x="${px}" y="${v >= 0 ? mid - h : mid}" width="${bw}" height="${h}" rx="3" fill="${col}"><title>${thMonth(x)} ${t}: ${fmt(v)} บาท</title></rect>`; });
     o += `<text x="${c}" y="194" font-size="11" text-anchor="middle" fill="#6b726d">${thMonth(x)}</text>`; });
   return o + '</svg></div>';
 }
-function dayTable2(days, A, B) {
+function dayTable2(days, A, B, bn, bc) {
   if (!days.length) return '<p class="muted">ยังไม่มีข้อมูล</p>';
   let a = 0, b = 0; const v = (x) => `<td class="mono ${cls(x)}">${fmt(x)}</td>`;
-  return `<div class="tbl ov2" style="margin-top:8px"><table><thead><tr><th rowspan="2" style="text-align:left">วันที่</th><th colspan="2" style="text-align:center;color:#0f3d2e">เทรดจริง</th><th colspan="2" style="text-align:center;color:#b3620f">สูตรปัจจุบัน</th></tr><tr><th>กำไร</th><th>สะสม</th><th>กำไร</th><th>สะสม</th></tr></thead>
+  return `<div class="tbl ov2" style="margin-top:8px"><table><thead><tr><th rowspan="2" style="text-align:left">วันที่</th><th colspan="2" style="text-align:center;color:#0f3d2e">เทรดจริง</th><th colspan="2" style="text-align:center;color:${bc}">${bn}</th></tr><tr><th>กำไร</th><th>สะสม</th><th>กำไร</th><th>สะสม</th></tr></thead>
     <tbody>${days.map(d => { const x = A.get(d) || 0, y = B.get(d) || 0; a += x; b += y; return `<tr><td style="text-align:left;white-space:nowrap">${['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'][new Date(d + 'T00:00:00Z').getUTCDay()]} ${+d.slice(8)}</td>${v(x)}${v(a)}${v(y)}${v(b)}</tr>`; }).join('')}</tbody></table></div>`;
 }
 function monthChart(months, byMonth) {
