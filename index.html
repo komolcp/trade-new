@@ -478,13 +478,14 @@ async function viewToday() {
     </div>
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
       ${S.share ? '<span></span>' : `<div class="seg" id="fl" style="flex-wrap:wrap">${fbtn('trade', 'ที่เทรดทั้งหมด')}${S.isAdmin && S.legs.some(l => l.cut_trade) ? fbtn('cut', '✂ ซื้อตัวตัด') : ''}${slipsUsed.length > 1 ? slipsUsed.map(n => fbtn(n, esc(slipName(n)))).join('') : ''}${fbtn('all', `ทุกขา (${activeLegs().length})`)}</div>`}
-      <div class="row" style="gap:6px">${S.share || S.filter === 'cut' || !S.legs.some(l => l.trade) ? '' : `<button class="btn sm ${S.moveMode ? 'pri' : ''}" id="movemode">${S.moveMode ? '✓ เสร็จ' : '⇄ ย้ายโพย'}</button>`}<button class="btn sm" id="copyall">คัดลอกโพย</button></div>
+      <div class="row" style="gap:6px">${S.share ? '' : '<button class="btn sm" id="gosets">ชุดสูตร</button>'}${S.share || S.filter === 'cut' || !S.legs.some(l => l.trade) ? '' : `<button class="btn sm ${S.moveMode ? 'pri' : ''}" id="movemode">${S.moveMode ? '✓ เสร็จ' : '⇄ ย้ายโพย'}</button>`}<button class="btn sm" id="copyall">คัดลอกโพย</button></div>
     </div>
     <div class="row" style="margin-bottom:8px"><div class="seg" id="tv"><button data-tv="cards" class="${asTable ? '' : 'on'}">การ์ด</button><button data-tv="table" class="${asTable ? 'on' : ''}">ตาราง Cut</button></div></div>
     <div id="list">${(setMarketOrder(ev.map(x => x.leg)), '')}${!ev.length ? `<div class="card muted">${S.filter === 'all' ? 'ไม่มีขา' : 'ยังไม่ได้เลือกขาที่เทรด — ไปที่ ตั้งค่า'}</div>` : asTable ? todayTable(ev, d) : ev.map(x => legCard(x.leg, x.e)).join('')}</div>
     <p class="hint">โอกาสแพ้ = เลขที่ไม่ได้ซื้อ ÷ 100 (ผลแต่ละงวดออกแบบสุ่ม) · สถิติจริง = สูตรนี้แพ้จริงกี่ % ในรอบ 1 ปี · "หลังผิด…ติด" = เคยแพ้ต่อกี่ % ในสถานการณ์เดียวกัน (ตัวเลขในวงเล็บคือจำนวนครั้ง ยิ่งน้อยยิ่งเชื่อถือได้น้อย)<br>เลขสีเขียว = เลขที่ซื้อ · เลขขีดฆ่า = Cut Number · กรอบดำ = ผลที่ออก · ขาที่เลยเวลาออกผลวันนี้จะจางลง · กำไรคิดที่ ${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout}</p>`;
   markPast();
   bindImport();
+  if ($('#gosets')) $('#gosets').onclick = () => { ST.view = 'sets'; store.set('tn_sview', 'sets'); location.hash = '#stats'; };
   // โหลดผลย้อนหลัง 1 ปีเบื้องหลังให้สถิติโอกาสแพ้ครบ แล้ววาดใหม่ครั้งเดียว
   const yr = addDays(d, -370);
   if (!S.share && !S.riskLoading && !(S.fullLoaded || (S.loadedFrom && yr >= S.loadedFrom))) {
@@ -1356,7 +1357,7 @@ async function viewTrials() {
 }
 
 // ----- ชุดสูตร: เก็บสูตรทั้งโพยไว้เป็นชุด มีชื่อ เทียบผลตั้งแต่วันที่เริ่มนับ และกลับมาใช้ได้ทั้งชุด -----
-const FS = { open: null, tab: 'leg' };
+const FS = { open: null, tab: 'leg', top: 'save', ren: null, txt: '', imp: null };
 async function loadSets() {
   const q = await sb.from('formula_sets').select('*').eq('user_id', S.user.id).order('created_at');
   S.setsErr = q.error ? errMsg(q.error) : null; if (!q.error || !S.sets) S.sets = q.error ? [] : q.data;
@@ -1374,6 +1375,54 @@ async function saveSet(name, legs, keepAll = false) {
   const { data, error } = await sb.from('formula_sets').insert(row).select().single();
   if (error) { toast(error.code === '23505' ? `มีชุดชื่อ "${name}" อยู่แล้ว ใช้ชื่ออื่น` : 'บันทึกชุดไม่สำเร็จ: ' + errMsg(error), 4500); return null; }
   S.sets.push(data); return data;
+}
+// ข้อความส่งออก: อ่านรู้เรื่อง และนำกลับเข้าได้ครบ (รวมนิยามสูตรเพิ่มเอง)
+function setText(set) {
+  const used = new Set(set.items.flatMap(it => [...E.parseFormula(it.formula)])), F = (set.formulas || []).filter(f => used.has(f.code));
+  return [`ชุดสูตร: ${set.name}`, ...set.items.filter(it => it.trade !== false && it.formula && lotOf(it.lottery_id)).map(it => `${lotOf(it.lottery_id).name} ${it.side} ${it.formula}`), ...(F.length ? ['#สูตรเพิ่มเอง ' + JSON.stringify(F)] : [])].join('\n');
+}
+function parseSetText(text) {
+  const M = lotMatcher(), legs = new Map(), unknown = []; let name = '', formulas = [], pend = null, bad = 0;
+  const FX = '[A-Za-z](?:\\s*[, ]\\s*[A-Za-z])*';
+  const put = (n, side, f) => { const id = M.get(n); if (!id) { unknown.push(`${n} ${side}`); return; }
+    if (!S.legs.some(l => l.lottery_id === id && l.side === side)) { unknown.push(`${n} ${side}`); return; }
+    const k = id + '|' + side, fm = [...E.parseFormula(f)].join(','); if (legs.has(k) && !sameF(legs.get(k).formula, fm)) bad++; legs.set(k, { lottery_id: id, side, formula: fm }); };
+  for (const raw of text.split(/\r?\n/)) {
+    const ln = raw.replace(/[|\t"]+/g, ' ').replace(/\s+/g, ' ').trim(); if (!ln) continue;
+    let m = raw.match(/^\s*#สูตรเพิ่มเอง\s*(\[.*\])\s*$/);
+    if (m) { try { formulas = JSON.parse(m[1]).filter(f => E.CUSTOM_CODES.includes(f.code) && f.def); } catch { throw new Error('อ่านส่วนสูตรเพิ่มเองไม่ได้ ข้อความอาจถูกตัด'); } continue; }
+    if ((m = ln.match(/^(?:ชุดสูตร|โพยที่แชร์)\s*:\s*(.+?)(?:\s+โดย\s.*)?$/))) { name = m[1].slice(0, 40); continue; }
+    if ((m = ln.match(new RegExp(`^(?:\\d+[.)]?\\s+)?(?:\\d{1,2}:\\d{2}\\s+)?(.+?)[\\s,]*(บน|ล่าง)[\\s,:=]+(${FX})$`)))) { put(m[1], m[2], m[3]); pend = null; continue; }
+    if ((m = ln.match(/^(?:\d{1,2}:\d{2}\s+)?(.+?)\s*(บน|ล่าง)$/))) { pend = [m[1], m[2]]; continue; }          // คัดลอกจากหน้าการ์ด: ชื่ออยู่บรรทัดบน
+    if (pend && (m = ln.match(new RegExp(`(?:^|·\\s*)(${FX})$`))) && /[A-Za-z]/.test(m[1])) { put(pend[0], pend[1], m[1]); pend = null; }
+  }
+  return { name, legs: [...legs.values()], formulas, unknown: [...new Set(unknown)], bad };
+}
+async function readImport(text) {
+  const m = text.match(/#s=([A-Za-z0-9]+)(?:&c=([A-Za-z0-9_-]+))?/);
+  if (!m) return parseSetText(text);
+  if (m[2]) { let u = ''; try { u = atob(m[2].replace(/-/g, '+').replace(/_/g, '/')).split('|')[0]; } catch {} if (u && u.replace(/\/$/, '') !== String(getCfg().url).replace(/\/$/, '')) throw new Error('ลิงก์นี้มาจากฐานข้อมูลอื่น ให้เจ้าของกด "คัดลอก" ชุดสูตรส่งมาแทน'); }
+  const pin = (text.match(/รหัส\s*:?\s*(\S+)/) || [])[1] || $('#imp')?.value.trim() || null;
+  const { data, error } = await sb.rpc('get_shared_slip', { p_token: m[1], p_pin: pin, p_days: 10 });
+  if (error) throw new Error(errMsg(error));
+  if (data.error) { const e = new Error({ notfound: 'ไม่พบโพยนี้ ลิงก์อาจถูกยกเลิกแล้ว', pin: 'โพยนี้มีรหัส ใส่รหัสแล้วกดอ่านอีกครั้ง', badpin: 'รหัสไม่ถูกต้อง', locked: 'ใส่รหัสผิดหลายครั้ง ลองใหม่ใน 1 ชั่วโมง' }[data.error] || data.error); e.pin = /pin/.test(data.error); throw e; }
+  const have = (l) => S.legs.some(x => x.lottery_id === l.lottery_id && x.side === l.side);
+  return { name: data.name || '', legs: data.legs.filter(l => l.formula && have(l)).map(l => ({ lottery_id: l.lottery_id, side: l.side, formula: l.formula })), formulas: data.formulas || [], unknown: data.legs.filter(l => !have(l)).map(l => `${data.lotteries.find(x => x.id === l.lottery_id)?.name || l.lottery_id} ${l.side}`), bad: 0 };
+}
+function importPreview(r) {
+  if (!r.legs.length) return `<p class="neg small">ไม่พบสูตรในข้อมูลนี้${r.unknown.length ? ' · ไม่รู้จัก: ' + esc(r.unknown.slice(0, 6).join(', ')) : ' ตรวจว่าแต่ละบรรทัดมี ชื่อตลาด บน/ล่าง และสูตร'}</p>`;
+  const codes = [...new Set(r.legs.flatMap(l => [...E.parseFormula(l.formula)]).filter(k => !E.BASE.includes(k)))];
+  const noDef = codes.filter(c => !r.formulas.some(f => f.code === c)), miss = noDef.filter(c => !(S.formulas || []).some(f => f.code === c));
+  const change = r.legs.filter(l => !sameF(l.formula, S.legs.find(x => x.lottery_id === l.lottery_id && x.side === l.side).formula)).length;
+  r.block = miss.length > 0;
+  return `<div style="margin-top:8px;background:#f6f3ec;border-radius:10px;padding:8px 10px">
+    <div>พบสูตร <b>${r.legs.length} ขา</b> <span class="small muted">· ต่างจากสูตรที่ใช้อยู่ ${change} ขา</span></div>
+    ${r.unknown.length ? `<div class="warn" style="font-size:12px">⚠ ข้าม ${r.unknown.length} ขาที่ไม่รู้จักชื่อ: ${esc(r.unknown.slice(0, 8).join(', '))}</div>` : ''}
+    ${r.bad ? `<div class="warn" style="font-size:12px">⚠ มีขาที่ใส่สูตรซ้ำต่างกัน ${r.bad} ครั้ง ใช้บรรทัดหลังสุด</div>` : ''}
+    ${miss.length ? `<div class="neg" style="font-size:12px">ใช้สูตรเพิ่มเอง ${miss.join(', ')} แต่ข้อมูลไม่มีนิยาม และบัญชีนี้ก็ไม่มี ต้องเพิ่มสูตรนี้ในหน้าตั้งค่าก่อน</div>` : noDef.length ? `<div class="warn" style="font-size:12px">⚠ สูตรเพิ่มเอง ${noDef.join(', ')} จะใช้นิยามของบัญชีคุณ</div>` : ''}
+    <details style="margin-top:4px"><summary class="small" style="cursor:pointer">ดูสูตรทั้งหมด</summary><div style="font-size:12px;max-height:35vh;overflow:auto">${r.legs.map(l => `<div style="padding:2px 0">${esc(lotOf(l.lottery_id).name)} <b>${l.side}</b> <span style="font-family:var(--mono)">${esc(l.formula)}</span></div>`).join('')}</div></details>
+    ${r.block ? '' : `<div class="row" style="margin-top:8px;gap:6px"><input type="text" id="imn" maxlength="40" placeholder="ตั้งชื่อชุด" value="${esc(r.name)}" style="flex:1;min-width:130px"><select id="ims">${[1, 2, 3].map(i => `<option value="${i}">ใส่ใน ${esc(slipName(i))}</option>`).join('')}</select></div>
+    <div class="row" style="margin-top:8px;gap:6px"><button class="btn pri" id="imsave">บันทึกเป็นชุด</button><button class="btn" id="imuse">บันทึกและใช้เลย</button></div>`}</div>`;
 }
 async function applySet(set) {
   const L = setLegs(set), t = new Date(), hm = [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, '0')).join(':');
@@ -1419,27 +1468,60 @@ async function viewSets() {
   $('#app').innerHTML = `
     ${statsNav()}
     ${S.setsErr ? `<div class="card neg">ยังใช้ชุดสูตรไม่ได้ — ต้องรันไฟล์ SQL ของชุดสูตรใน Supabase ก่อน<div style="font-size:11.5px">${esc(S.setsErr)}</div></div>` : ''}
-    <div class="card"><div class="row" style="justify-content:space-between"><b>บันทึกสูตรที่ใช้อยู่เป็นชุด</b>${unitSeg()}</div>
-      <div class="row" style="margin-top:8px"><input type="text" id="fsn" placeholder="ชื่อชุด เช่น Max2" maxlength="40" style="flex:1;min-width:130px">
+    <div class="card"><div class="row" style="justify-content:space-between"><div class="seg" id="fstop"><button data-t="save" class="${FS.top === 'save' ? 'on' : ''}">💾 บันทึก</button><button data-t="imp" class="${FS.top === 'imp' ? 'on' : ''}">⬇ นำเข้า</button></div>${unitSeg()}</div>
+      ${FS.top === 'save' ? `<div class="row" style="margin-top:10px"><input type="text" id="fsn" placeholder="ตั้งชื่อชุด เช่น Max2" maxlength="40" style="flex:1;min-width:130px">
         <select id="fss">${[1, 2, 3].map(i => `<option value="${i}">${esc(slipName(i))} (${S.legs.filter(l => l.trade && (l.slip || 1) === i).length} ขา)</option>`).join('')}<option value="0">ทุกโพย</option></select>
         <button class="btn pri" id="fsb">บันทึกชุด</button></div>
-      <p class="hint" style="margin:8px 0 0">ชุดที่บันทึกจะไม่เปลี่ยนตามการแก้สูตรภายหลัง · เริ่มนับผลวันถัดไป (ไม่รวมเลขตัดเพิ่มเอง) · ย้อนหลังคือ "ถ้าใช้สูตรชุดนี้" ไม่ใช่เงินที่ได้จริง</p></div>
+      <p class="hint" style="margin:8px 0 0">เก็บสูตรที่ใช้อยู่ตอนนี้ไว้เป็นชุด ไม่เปลี่ยนตามการแก้สูตรภายหลัง · เริ่มนับผลวันถัดไป (ไม่รวมเลขตัดเพิ่มเอง)</p>`
+      : `<textarea id="imt" rows="5" style="width:100%;margin-top:10px;font-size:14px" placeholder="วางลิงก์โพยที่แชร์ หรือข้อความชุดสูตร เช่น&#10;ลาวประตูชัย บน A,C,I,J&#10;ลาวประตูชัย ล่าง A,C,E">${esc(FS.txt)}</textarea>
+      <div class="row" style="margin-top:6px;gap:6px"><button class="btn pri" id="imr">อ่านข้อมูล</button><label class="btn" style="cursor:pointer">เลือกไฟล์ .txt<input type="file" id="imf" accept=".txt,.csv,text/plain,text/csv" style="display:none"></label><input type="text" id="imp" placeholder="รหัสโพย (ถ้ามี)" style="width:130px;display:none"></div>
+      <div id="imo"></div><p class="hint" style="margin:8px 0 0">อ่านข้อมูลก่อน ยังไม่เปลี่ยนอะไร จนกว่าจะกดบันทึก</p>`}</div>
     ${calc.map(c => { const on = FS.open === c.set.id, wait = !c.f.plays; return `<div class="card" style="padding:12px" data-set="${c.set.id}">
-      <div class="row" style="justify-content:space-between"><div><b style="font-size:17px">${esc(c.set.name)}</b> <span class="chip">${c.L.length} ขา</span>${c.L.length && c.same === c.L.length ? ' <span class="chip" style="background:#e6f4ea;color:#1e6b34">ใช้อยู่</span>' : ` <span style="${sm}">ตรงกับสูตรตอนนี้ ${c.same}/${c.L.length} ขา</span>`}</div></div>
+      <div class="row" style="justify-content:space-between"><div>${FS.ren === c.set.id ? `<input type="text" data-rni maxlength="40" value="${esc(c.set.name)}" style="width:180px"> <button class="btn sm pri" data-rns>บันทึกชื่อ</button>` : `<b style="font-size:17px">${esc(c.set.name)}</b> <button class="btn sm ghost" data-rn title="แก้ชื่อ" aria-label="แก้ชื่อ">✎</button>`} <span class="chip">${c.L.length} ขา</span>${c.L.length && c.same === c.L.length ? ' <span class="chip" style="background:#e6f4ea;color:#1e6b34">ใช้อยู่</span>' : ` <span style="${sm}">ตรงกับสูตรตอนนี้ ${c.same}/${c.L.length} ขา</span>`}</div></div>
       <div style="margin-top:6px"><span class="small">ผลตั้งแต่ ${dd(c.set.started)}:</span> ${wait ? '<span class="muted small">ยังไม่มีผล</span>' : `<span style="font-size:18px">${b(c.f.unit)}</span> <span style="${sm}">ถูก ${c.f.wins}/${c.f.plays} งวด · ขาเดียวกันที่เทรดอยู่ ${b(c.real.unit)}</span>`}</div>
       <div style="${sm};margin-top:3px">ย้อนหลัง (ถ้าใช้ชุดนี้) 30 วัน ${b(c.p30.unit)} · 90 วัน ${b(c.p90.unit)}</div>
       ${c.bad.length ? `<div class="warn" style="font-size:12px;margin-top:4px">⚠ สูตรเพิ่มเอง ${c.bad.join(', ')} ถูกแก้หรือลบหลังบันทึกชุดนี้ ผลที่แสดงจึงไม่ตรงกับตอนบันทึก</div>` : ''}
       ${c.L.length < c.set.items.length ? `<div class="warn" style="font-size:12px;margin-top:4px">⚠ ไม่พบ ${c.set.items.length - c.L.length} ขาในบัญชีนี้</div>` : ''}
-      <div class="row" style="margin-top:8px;gap:6px"><button class="btn sm ${on ? 'pri' : ''}" data-fso>${on ? 'ซ่อนรายละเอียด' : 'ดูรายละเอียด'}</button><button class="btn sm" data-fsa>↩ ใช้ชุดนี้</button><button class="btn sm ghost" data-fsd>ลบ</button></div>
+      <div class="row" style="margin-top:8px;gap:6px"><button class="btn sm ${on ? 'pri' : ''}" data-fso>${on ? 'ซ่อนรายละเอียด' : 'ดูรายละเอียด'}</button><button class="btn sm" data-fsa>↩ เรียกคืนชุดนี้</button><button class="btn sm ghost" data-cp>คัดลอก</button><button class="btn sm ghost" data-dl>ไฟล์</button><button class="btn sm ghost" data-fsd>ลบ</button></div>
       ${on ? `<div class="seg" style="margin-top:10px">${[['leg', 'รายขา'], ['day', 'รายวัน']].map(([k, t]) => `<button data-fst="${k}" class="${FS.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div><div style="margin-top:6px;max-height:60vh;overflow:auto">${detail(c)}</div>` : ''}</div>`; }).join('') || (S.setsErr ? '' : '<div class="card muted">ยังไม่มีชุดสูตร</div>')}`;
   bindStatsNav();
   const again = async () => { const y = scrollY; await viewSets(); scrollTo(0, y); };
-  $('#fsb').onclick = async () => {
+  if ($('#fsb')) $('#fsb').onclick = async () => {
     const n = $('#fsn').value.trim(), sl = +$('#fss').value; if (!n) return toast('ใส่ชื่อชุดก่อน');
     $('#fsb').disabled = true; const ok = await saveSet(n, S.legs.filter(l => l.trade && (!sl || (l.slip || 1) === sl)));
     if (ok) { toast(`บันทึกชุด ${n} แล้ว ${ok.items.length} ขา`); again(); } else $('#fsb').disabled = false;
   };
+  $$('#fstop button').forEach(bt => bt.onclick = () => { FS.top = bt.dataset.t; FS.imp = null; again(); });
+  if ($('#imt')) {
+    const out = $('#imo'), show = () => { out.innerHTML = importPreview(FS.imp); const sv = $('#imsave'); if (!sv) return;
+      const go = async (use) => {
+        const n = $('#imn').value.trim(), slip = +$('#ims').value; if (!n) return toast('ตั้งชื่อชุดก่อน');
+        if (S.sets.some(x => x.name === n)) return toast(`มีชุดชื่อ "${n}" อยู่แล้ว ใช้ชื่ออื่น`, 3500);
+        if (use && !$('#imuse').dataset.sure) { $('#imuse').dataset.sure = 1; $('#imuse').textContent = `ยืนยันเปลี่ยนสูตร ${FS.imp.legs.length} ขา?`; return; }
+        sv.disabled = $('#imuse').disabled = true;
+        try {
+          const map = await mapCustom(FS.imp.legs, FS.imp.formulas);
+          const set = await saveSet(n, FS.imp.legs.map(l => ({ ...l, formula: [...E.parseFormula(l.formula)].map(k => map[k] || k).join(','), slip, trade: true })));
+          if (!set) { sv.disabled = $('#imuse').disabled = false; return; }
+          if (use) { await applySet(set); RISK.clear(); } else toast(`นำเข้าชุด ${n} แล้ว ${set.items.length} ขา`);
+          FS.txt = ''; FS.imp = null; FS.top = 'save'; again();
+        } catch (err) { toast('นำเข้าไม่สำเร็จ: ' + errMsg(err), 5000); sv.disabled = $('#imuse').disabled = false; }
+      };
+      sv.onclick = () => go(false); $('#imuse').onclick = () => go(true); };
+    const read = async () => { FS.txt = $('#imt').value; if (!FS.txt.trim()) return toast('วางลิงก์หรือข้อความก่อน'); out.innerHTML = '<p class="muted small">กำลังอ่าน…</p>';
+      try { FS.imp = await readImport(FS.txt); show(); } catch (err) { FS.imp = null; if (err.pin) $('#imp').style.display = ''; out.innerHTML = `<p class="neg small">${esc(errMsg(err))}</p>`; } };
+    $('#imr').onclick = read; $('#imt').oninput = () => { FS.txt = $('#imt').value; FS.imp = null; out.innerHTML = ''; };
+    $('#imf').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 300000) return toast('ไฟล์ใหญ่เกินไป'); $('#imt').value = await f.text(); e.target.value = ''; read(); };
+    if (FS.imp) show();
+  }
   const setOf = (el) => S.sets.find(x => x.id === +el.closest('[data-set]').dataset.set);
+  $$('[data-cp]').forEach(bt => bt.onclick = () => copyText(setText(setOf(bt))));
+  $$('[data-dl]').forEach(bt => bt.onclick = () => { const set = setOf(bt), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + setText(set)], { type: 'text/plain;charset=utf-8' })); a.download = `trade-new-${set.name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'set'}-${todayBKK()}.txt`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
+  $$('[data-rn]').forEach(bt => bt.onclick = async () => { FS.ren = setOf(bt).id; await again(); const i = $('[data-rni]'); i?.focus(); i?.select(); });
+  $$('[data-rns]').forEach(bt => bt.onclick = async () => { const set = setOf(bt), n = $('[data-rni]').value.trim(); if (!n) return toast('ชื่อว่าง');
+    if (n !== set.name) { const { error } = await sb.from('formula_sets').update({ name: n }).eq('id', set.id); if (error) return toast(error.code === '23505' ? `มีชุดชื่อ "${n}" อยู่แล้ว` : 'แก้ชื่อไม่สำเร็จ: ' + errMsg(error), 4000); set.name = n; toast('แก้ชื่อแล้ว'); }
+    FS.ren = null; again(); });
+  $$('[data-rni]').forEach(i => i.onkeydown = (e) => { if (e.key === 'Enter') $('[data-rns]').click(); });
   const sure = (bt, t) => { if (bt.dataset.sure) return true; bt.dataset.sure = 1; bt.textContent = t; bt.classList.add('pri'); return false; };
   $$('[data-fso]').forEach(bt => bt.onclick = () => { const id = setOf(bt).id; FS.open = FS.open === id ? null : id; again(); });
   $$('[data-fst]').forEach(bt => bt.onclick = () => { FS.tab = bt.dataset.fst; again(); });
@@ -2182,28 +2264,33 @@ function bindImport() {
     catch (err) { toast('นำเข้าไม่สำเร็จ: ' + err.message, 5000); go.disabled = false; }
   };
 }
+const normDef = (d) => JSON.stringify(Object.keys(d || {}).sort().map(k => [k, String(d[k])]));
+// สูตรเพิ่มเองของเจ้าของชุด (Q–Z) อาจใช้ตัวอักษรชนกับของเรา → จับคู่สูตรที่เหมือนกัน หรือสร้างใหม่ในตัวอักษรที่ว่าง
+async function mapCustom(legs, formulas) {
+  const uf = await sb.from('user_formulas').select('*').eq('user_id', S.user.id);
+  if (uf.error) throw uf.error;
+  const myF = uf.data.slice(), map = {}, add = [];
+  const used = new Set(legs.flatMap(l => [...E.parseFormula(l.formula)]).filter(k => !E.BASE.includes(k)));
+  for (const code of used) {
+    const f = formulas.find(x => x.code === code); if (!f) continue;
+    const same = myF.find(x => normDef(x.def) === normDef(f.def));
+    if (same) { map[code] = same.code; continue; }
+    const free = E.CUSTOM_CODES.includes(code) && !myF.some(x => x.code === code) ? code : E.CUSTOM_CODES.find(c => !myF.some(x => x.code === c));
+    if (!free) throw new Error('สูตรเพิ่มเองของคุณเต็ม 10 สูตรแล้ว');
+    const row = { user_id: S.user.id, code: free, name: (f.name || '') + ' (นำเข้า)', def: f.def };
+    myF.push(row); add.push(row); map[code] = free;
+  }
+  for (const row of add) { const ins = await sb.from('user_formulas').insert(row); if (ins.error) throw ins.error; }
+  S.formulas = myF.sort((a, b) => a.code.localeCompare(b.code)); E.setCustom(S.formulas);
+  return map;
+}
 async function importShared(slip, clear) {
   const shared = S.share.data;
   const prof = await loadProfile();
   if (!prof || !prof.approved) throw new Error('บัญชียังไม่ได้รับอนุมัติ');
   await reloadLegs();
   const mine = S.legs;
-  const uf = await sb.from('user_formulas').select('*').eq('user_id', S.user.id);
-  if (uf.error) throw uf.error;
-  const myF = uf.data.slice();
-  // สูตรเพิ่มเองของผู้แชร์ (Q–Z) อาจใช้ตัวอักษรชนกับของเรา → จับคู่สูตรที่เหมือนกัน หรือสร้างใหม่ในตัวอักษรที่ว่าง
-  const map = {};
-  const used = new Set(shared.legs.flatMap(l => [...E.parseFormula(l.formula)]).filter(k => !E.BASE.includes(k)));
-  for (const code of used) {
-    const f = shared.formulas.find(x => x.code === code); if (!f) continue;
-    const same = myF.find(x => JSON.stringify(x.def) === JSON.stringify(f.def));
-    if (same) { map[code] = same.code; continue; }
-    const free = E.CUSTOM_CODES.find(c => !myF.some(x => x.code === c));
-    if (!free) throw new Error('สูตรเพิ่มเองของคุณเต็ม 10 สูตรแล้ว');
-    const row = { user_id: S.user.id, code: free, name: (f.name || '') + ' (นำเข้า)', def: f.def };
-    const ins = await sb.from('user_formulas').insert(row); if (ins.error) throw ins.error;
-    myF.push(row); map[code] = free;
-  }
+  const map = await mapCustom(shared.legs, shared.formulas || []);
   if (clear) {
     const keep = new Set(shared.legs.map(l => l.lottery_id + '|' + l.side));
     const off = mine.filter(l => l.trade && (l.slip || 1) === slip && !keep.has(l.lottery_id + '|' + l.side)).map(l => l.id);
