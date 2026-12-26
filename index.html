@@ -1072,7 +1072,7 @@ self.onmessage = (e) => {
   OPT_WORKER_URL = URL.createObjectURL(new Blob([w], { type: 'text/javascript' }));
   return OPT_WORKER_URL;
 }
-// ช่วงวิเคราะห์ 3 ช่วง: AA = ล่าสุด (test วัน) · AAA = ช่วงเลือกสูตร (train วันก่อน AA) · A = ช่วงกลางโดยรอบ (mid วันถึงวันนี้)
+// ช่วงวิเคราะห์ 3 ช่วง: A = ล่าสุด (test วัน) · AA = ช่วงเลือกสูตร (train วันก่อน A) · AAA = ช่วงกลางโดยรอบ (mid วันถึงวันนี้)
 function optWindows(o) {
   const today = todayBKK(), aa = addDays(today, -o.test + 1), aaa = addDays(aa, -o.train), a = addDays(today, -o.mid + 1);
   return { today, aa, aaa, a, from: aaa < a ? aaa : a };
@@ -1127,9 +1127,11 @@ async function applyFormula(leg, f) {
 // ขาที่ใช้ในตัวแนะนำสูตร: โหมดซื้อตัวตัดใช้ขาเสมือน (ขอบเขต "ซื้อตัวตัด" = ขาที่เปิดอยู่ · ขอบเขตอื่น = ทุกขาในขอบเขตนั้น)
 const optLegs = () => OPT.mode === 'cut' ? (ST.scope === 'cut' ? cutLegs() : scopeLegs().map(cutLeg)) : scopeLegs().filter(l => l.mode !== 'cut');
 function optLetters() { const sel = OPT.extra.filter(c => E.custom.some(x => x.code === c)).slice(0, 4); return E.BASE.concat(sel); }
-const OPT = { mode: S.isAdmin === false ? 'rest' : store.get('tn_omode', 'rest'), extra: store.get('tn_oextra', null) || 'QRST'.split(''), train: store.get('tn_otrain', 180), test: store.get('tn_otest', 30), mid: store.get('tn_omid', 365), limit: store.get('tn_olimit', false), res: null, busy: false };
-const TAGS = [['AAA', 'ดีสุดช่วงเลือกสูตร', '#0f3d2e'], ['AA', 'ดีสุดช่วงล่าสุด', '#3b82c4'], ['A', 'ดีสุดช่วงกลาง', '#8b5cc4'], ['CONS', 'สม่ำเสมอทั้ง 3 ช่วง', '#d9822b']];
-const tagLabel = (k) => k === 'CONS' ? 'สม่ำเสมอ' : k;
+const OPT = { mode: S.isAdmin === false ? 'rest' : store.get('tn_omode', 'rest'), extra: store.get('tn_oextra', null) || 'QRST'.split(''), train: ((v) => v === 365 ? 360 : v)(store.get('tn_otrain', 180)), test: store.get('tn_otest', 30), mid: store.get('tn_omid', 365), limit: store.get('tn_olimit', false), res: null, busy: false };
+// ตัวย่อช่วง (ภายในยังใช้ index 0 = ช่วงเลือกสูตร, 1 = ล่าสุด, 2 = ช่วงกลาง): A = ล่าสุด 30/60 วัน · AA = ช่วงเลือกสูตร 90/180/360 วัน · AAA = ช่วงกลาง 1/2 ปี
+const WLBL = ['AA', 'A', 'AAA'], WORD = [1, 0, 2];
+const TAGS = [['AA', 'ดีสุดช่วงล่าสุด', '#3b82c4'], ['AAA', 'ดีสุดช่วงเลือกสูตร', '#0f3d2e'], ['A', 'ดีสุดช่วงกลาง', '#8b5cc4'], ['CONS', 'สม่ำเสมอทั้ง 3 ช่วง', '#d9822b']];
+const tagLabel = (k) => k === 'CONS' ? 'สม่ำเสมอ' : ({ AAA: 'AA', AA: 'A', A: 'AAA' }[k] || k);
 const tagChip = (k) => { const t = TAGS.find(x => x[0] === k); return `<span class="chip" style="background:${t[2]};color:#fff">${tagLabel(k)}</span>`; };
 const isTrial = (leg, f) => { const t = backupOf(leg); return !!t && sameF(t.formula, f); };
 const addTrial = (leg, f, tag) => setBackup(leg, f, tag);
@@ -1153,9 +1155,9 @@ async function viewOptimize() {
     <div class="card">
       <div class="row" style="justify-content:space-between">
         <div class="row">
-          <label class="small"><b>AAA</b> ช่วงเลือกสูตร <select id="otr">${[90, 180, 365].map(v => `<option value="${v}" ${OPT.train === v ? 'selected' : ''}>${v} วัน</option>`).join('')}</select></label>
-          <label class="small"><b>AA</b> ช่วงล่าสุด <select id="ote">${[30, 60].map(v => `<option value="${v}" ${OPT.test === v ? 'selected' : ''}>${v} วัน</option>`).join('')}</select></label>
-          <label class="small"><b>A</b> ช่วงกลาง <select id="omid">${[365, 730].map(v => `<option value="${v}" ${OPT.mid === v ? 'selected' : ''}>${v === 365 ? '1 ปี' : '2 ปี'}</option>`).join('')}</select></label>
+          <label class="small"><b>A</b> ช่วงล่าสุด <select id="ote">${[30, 60].map(v => `<option value="${v}" ${OPT.test === v ? 'selected' : ''}>${v} วัน</option>`).join('')}</select></label>
+          <label class="small"><b>AA</b> ช่วงเลือกสูตร <select id="otr">${[90, 180, 360].map(v => `<option value="${v}" ${OPT.train === v ? 'selected' : ''}>${v} วัน</option>`).join('')}</select></label>
+          <label class="small"><b>AAA</b> ช่วงกลาง <select id="omid">${[365, 730].map(v => `<option value="${v}" ${OPT.mid === v ? 'selected' : ''}>${v === 365 ? '1 ปี' : '2 ปี'}</option>`).join('')}</select></label>
           ${CUTM ? '' : `<label class="small"><input type="checkbox" id="olim" ${OPT.limit ? 'checked' : ''}> ซื้อเฉลี่ยไม่เกิน ${S.settings.max_buy} ตัว</label>`}
         </div>
         ${E.custom.length ? `<div class="row small" style="width:100%;margin-top:6px">ให้ลองสูตรเพิ่มเองด้วย (เลือกได้ไม่เกิน 4 · เพิ่ม 1 ตัว เวลาวิเคราะห์ ×2):
@@ -1173,12 +1175,12 @@ async function viewOptimize() {
     </div>
     ${r ? `
     <div class="card" style="padding:10px">
-      <div class="small muted" style="margin-bottom:6px">ช่วง AAA ${d2(r.aaa)}–${d2(addDays(r.aa, -1))} · AA ${d2(r.aa)}–${d2(r.today)} · A ${d2(r.a)}–${d2(r.today)} · รวม ${rows.length} ขา</div>
+      <div class="small muted" style="margin-bottom:6px">ช่วง A ${d2(r.aa)}–${d2(r.today)} · AA ${d2(r.aaa)}–${d2(addDays(r.aa, -1))} · AAA ${d2(r.a)}–${d2(r.today)} · รวม ${rows.length} ขา</div>
       <div class="tbl" style="max-height:none"><table>
-        <thead><tr><th style="text-align:left">ผลรวม</th><th>AAA</th><th>AA</th><th>A</th><th></th></tr></thead>
+        <thead><tr><th style="text-align:left">ผลรวม</th><th>A</th><th>AA</th><th>AAA</th><th></th></tr></thead>
         <tbody>
-          <tr><td style="text-align:left">สูตรจริงปัจจุบัน</td>${[0, 1, 2].map(k => `<td>${b(sumP(x => x.o.cur, k))}</td>`).join('')}<td></td></tr>
-          ${TAGS.map(([t]) => `<tr><td style="text-align:left">${tagChip(t)}</td>${[0, 1, 2].map(k => `<td>${b(sumP(x => x.o.pick[t], k))}</td>`).join('')}
+          <tr><td style="text-align:left">สูตรจริงปัจจุบัน</td>${WORD.map(k => `<td>${b(sumP(x => x.o.cur, k))}</td>`).join('')}<td></td></tr>
+          ${TAGS.map(([t]) => `<tr><td style="text-align:left">${tagChip(t)}</td>${WORD.map(k => `<td>${b(sumP(x => x.o.pick[t], k))}</td>`).join('')}
             <td><button class="btn sm" data-trialall="${t}">ตั้ง ${tagLabel(t)} เป็นสำรองทุกขา</button></td></tr>`).join('')}
         </tbody></table></div>
     </div>
@@ -1189,13 +1191,13 @@ async function viewOptimize() {
       return `<div class="card" style="padding:10px" data-leg="${x.leg.id}">
         <div class="row" style="justify-content:space-between"><div><span class="muted" style="font-family:var(--mono);font-size:12px">${tm(x.lot)}</span> <b>${esc(x.lot.name)}</b> <span class="chip">${x.leg.side}</span>${x.leg.trade ? ' ●' : ''}</div></div>
         <div class="tbl" style="max-height:none;margin-top:6px"><table>
-          <thead><tr><th style="text-align:left">สูตร</th><th>AAA</th><th>AA</th><th>A</th><th>ถูก% A</th><th>ซื้อเฉลี่ย</th><th>ผิดติด</th><th></th></tr></thead>
+          <thead><tr><th style="text-align:left">สูตร</th><th>A</th><th>AA</th><th>AAA</th><th>ถูก% AAA</th><th>ซื้อเฉลี่ย</th><th>ผิดติด</th><th></th></tr></thead>
           <tbody>
             <tr style="background:#f6f3ec"><td style="text-align:left"><span class="small muted">จริง</span> <b style="font-family:var(--mono)">${esc(x.leg.formula) || '—'}</b></td>
-              ${cur ? [0, 1, 2].map(k => `<td>${b(cur.p[k])}</td>`).join('') + `<td class="mono">${(cur.rate[2] * 100).toFixed(0)}</td><td class="mono">${cur.avgBuy.toFixed(0)}</td><td class="mono">${cur.maxL}</td>` : '<td colspan="6" class="muted small">ยังไม่มีสูตร</td>'}<td></td></tr>
+              ${cur ? WORD.map(k => `<td>${b(cur.p[k])}</td>`).join('') + `<td class="mono">${(cur.rate[2] * 100).toFixed(0)}</td><td class="mono">${cur.avgBuy.toFixed(0)}</td><td class="mono">${cur.maxL}</td>` : '<td colspan="6" class="muted small">ยังไม่มีสูตร</td>'}<td></td></tr>
             ${cands.map(c => { const tri = isTrial(x.leg, c.formula), real = sameF(c.formula, x.leg.formula); return `<tr>
               <td style="text-align:left">${c.tags.map(tagChip).join(' ')} <b style="font-family:var(--mono)">${esc(c.formula)}</b></td>
-              ${[0, 1, 2].map(k => `<td style="${c.tags.some(t => ['AAA', 'AA', 'A'][k] === t) ? 'background:#eef8f1' : ''}">${b(c.p[k])}</td>`).join('')}
+              ${WORD.map(k => `<td style="${c.tags.some(t => ['AAA', 'AA', 'A'][k] === t) ? 'background:#eef8f1' : ''}">${b(c.p[k])}</td>`).join('')}
               <td class="mono">${(c.rate[2] * 100).toFixed(0)}</td><td class="mono">${c.avgBuy.toFixed(0)}${CUTM ? `<span class="muted small"> (≤${c.maxN})</span>` : ''}</td><td class="mono">${c.maxL}</td>
               <td style="white-space:nowrap">${real ? '<span class="muted small">ใช้อยู่</span>' : tri ? '<span class="small" style="color:#1e6b34">✓ เป็นสำรองอยู่</span>' : `<button class="btn sm pri" data-trial="${esc(c.formula)}" data-tag="${c.tags[0]}">ตั้งสำรอง</button>`}
                 ${real ? '' : `<button class="btn sm ghost" data-apply="${esc(c.formula)}" title="ตั้งเป็นสูตรจริงทันที">ตั้งจริง</button>`}</td></tr>`; }).join('')}
@@ -1544,9 +1546,9 @@ function suggestBox(leg) {
   const b = (u) => `<b class="${cls(u)}" style="font-family:var(--mono)">${fmt(u * S.settings.stake)}</b>`;
   const tri = (f) => isTrial(leg, f);
   return `<div style="margin-top:8px;background:#f6f3ec;border-radius:10px;padding:8px 10px">
-    <div class="hint" style="margin:0 0 6px">กำไร (บาท) ช่วง AAA / AA / A — สูตรปัจจุบัน: ${o.cur ? o.cur.p.map(b).join(' / ') : '—'}</div>
+    <div class="hint" style="margin:0 0 6px">กำไร (บาท) ช่วง A / AA / AAA — สูตรปัจจุบัน: ${o.cur ? WORD.map(k => b(o.cur.p[k])).join(' / ') : '—'}</div>
     ${TAGS.map(([t], i) => { const c = o.pick[t]; if (!c) return ''; return `<div class="row" style="justify-content:space-between;padding:3px 0;border-top:${i ? '1px dashed var(--line)' : '0'}">
-      <span>${tagChip(t)} <b style="font-family:var(--mono)">${esc(c.formula)}</b> <span class="small">${c.p.map(b).join(' / ')} · ซื้อ ~${c.avgBuy.toFixed(0)}</span></span>
+      <span>${tagChip(t)} <b style="font-family:var(--mono)">${esc(c.formula)}</b> <span class="small">${WORD.map(k => b(c.p[k])).join(' / ')} · ซื้อ ~${c.avgBuy.toFixed(0)}</span></span>
       <span class="row" style="gap:4px">${tri(c.formula) ? '<span class="small" style="color:#1e6b34">✓ สำรอง</span>' : `<button class="btn sm" data-sgtrial="${esc(c.formula)}" data-tag="${t}">ตั้งสำรอง</button>`}<button class="btn sm" data-pick="${esc(c.formula)}">เลือก</button></span></div>`; }).join('')}</div>`;
 }
 async function viewSetup() {
