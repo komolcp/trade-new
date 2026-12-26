@@ -117,6 +117,9 @@ td.mono,th.mono{font-family:var(--mono)}
 .hint{font-size:13px;color:var(--mute);line-height:1.5}
 .warn{color:#9a6400;font-weight:600}
 svg text{font-family:Sarabun,sans-serif}
+  .ovg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}
+  .ov2 table{font-size:13px} .ov2 th,.ov2 td{padding:6px 5px}
+  @media(max-width:560px){.ov2 table{font-size:11.5px} .ov2 th,.ov2 td{padding:6px 2px;letter-spacing:-.02em}} .ov2 thead th{position:static}
 </style>
 </head>
 <body>
@@ -439,8 +442,8 @@ async function viewToday() {
   }
   for (const x of shown) x.e.risk = S.share ? null : lossRisk(x.leg, x.e, d);
   const rk = shown.filter(x => x.e.risk && x.e.val == null);           // ขาที่ยังรอผล
-  const expLose = rk.reduce((s, x) => s + x.e.risk.pNow, 0), noLose = rk.reduce((s, x) => s * (1 - x.e.risk.pNow), 1);
-  const expMoney = rk.reduce((s, x) => s + x.e.buy * S.settings.stake * x.e.risk.pNow, 0);
+  const expLose = rk.reduce((s, x) => s + x.e.risk.p, 0), expNow = rk.reduce((s, x) => s + x.e.risk.pNow, 0), noLose = rk.reduce((s, x) => s * (1 - x.e.risk.p), 1);
+  const expMoney = rk.reduce((s, x) => s + x.e.buy * S.settings.stake * x.e.risk.p, 0);
   const done = shown.filter(x => x.e.val != null);
   const pday = done.reduce((s, x) => s + x.e.profit, 0);
   const wrong = done.filter(x => !x.e.hit).length;
@@ -474,7 +477,7 @@ async function viewToday() {
       <div class="stat"><div class="k">กำไรวันนี้ · ผิด ${wrong} รอบ</div><div class="v ${cls(pday)}">${done.length ? fmt(pday) : '–'}</div></div>
       <div class="stat"><div class="k">สะสม ${thDate(d, { month: 'long' })}</div><div class="v ${cls(pmonth)}">${fmt(pmonth)}</div></div>
       ${rk.length ? `<div class="stat"><div class="k">โอกาสแพ้ (${rk.length} ขาที่รอผล)</div><div class="v">~${expLose.toFixed(1)} <span style="font-size:13px;font-family:Sarabun">ขา</span></div>
-        <div style="font-size:11px;color:#7a7468;line-height:1.35">ไม่แพ้เลยสักขา ${pct(noLose)} · คาดว่าเสียราว ${fmt0(expMoney)} บาท</div></div>` : ''}
+        <div style="font-size:11px;color:#7a7468;line-height:1.35">จากสถิติ 100 วัน · ตามเลขที่ซื้อ ~${expNow.toFixed(1)} ขา<br>ไม่แพ้เลยสักขา ${pct(noLose)} · ขาที่แพ้เสียรวมราว ${fmt0(expMoney)} บาท</div></div>` : ''}
     </div>
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
       ${S.share ? '<span></span>' : `<div class="seg" id="fl" style="flex-wrap:wrap">${fbtn('trade', 'ที่เทรดทั้งหมด')}${S.isAdmin && S.legs.some(l => l.cut_trade) ? fbtn('cut', '✂ ซื้อตัวตัด') : ''}${slipsUsed.length > 1 ? slipsUsed.map(n => fbtn(n, esc(slipName(n)))).join('') : ''}${fbtn('all', `ทุกขา (${activeLegs().length})`)}</div>`}
@@ -482,12 +485,12 @@ async function viewToday() {
     </div>
     <div class="row" style="margin-bottom:8px"><div class="seg" id="tv"><button data-tv="cards" class="${asTable ? '' : 'on'}">การ์ด</button><button data-tv="table" class="${asTable ? 'on' : ''}">ตาราง Cut</button></div></div>
     <div id="list">${(setMarketOrder(ev.map(x => x.leg)), '')}${!ev.length ? `<div class="card muted">${S.filter === 'all' ? 'ไม่มีขา' : 'ยังไม่ได้เลือกขาที่เทรด — ไปที่ ตั้งค่า'}</div>` : asTable ? todayTable(ev, d) : ev.map(x => legCard(x.leg, x.e)).join('')}</div>
-    <p class="hint">โอกาสแพ้ = เลขที่ไม่ได้ซื้อ ÷ 100 (ผลแต่ละงวดออกแบบสุ่ม) · สถิติจริง = สูตรนี้แพ้จริงกี่ % ในรอบ 1 ปี · "หลังผิด…ติด" = เคยแพ้ต่อกี่ % ในสถานการณ์เดียวกัน (ตัวเลขในวงเล็บคือจำนวนครั้ง ยิ่งน้อยยิ่งเชื่อถือได้น้อย)<br>เลขสีเขียว = เลขที่ซื้อ · เลขขีดฆ่า = Cut Number · กรอบดำ = ผลที่ออก · ขาที่เลยเวลาออกผลวันนี้จะจางลง · กำไรคิดที่ ${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout}</p>`;
+    <p class="hint">โอกาสแพ้ = สูตรนี้แพ้กี่ % ใน 100 วันล่าสุด · ตามเลขที่ซื้อวันนี้ = เลขที่ไม่ได้ซื้อ ÷ 100 ถ้าสองค่าต่างกันมาก ให้ระวังว่าสูตรถูกเลือกจากช่วงที่ผลดีพอดี · "หลังผิด…ติด" = เคยแพ้ต่อกี่ % ในสถานการณ์เดียวกัน (ตัวเลขในวงเล็บคือจำนวนครั้ง ยิ่งน้อยยิ่งเชื่อถือได้น้อย)<br>เลขสีเขียว = เลขที่ซื้อ · เลขขีดฆ่า = Cut Number · กรอบดำ = ผลที่ออก · ขาที่เลยเวลาออกผลวันนี้จะจางลง · กำไรคิดที่ ${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout}</p>`;
   markPast();
   bindImport();
   if ($('#gosets')) $('#gosets').onclick = () => { ST.view = 'sets'; store.set('tn_sview', 'sets'); location.hash = '#stats'; };
-  // โหลดผลย้อนหลัง 1 ปีเบื้องหลังให้สถิติโอกาสแพ้ครบ แล้ววาดใหม่ครั้งเดียว
-  const yr = addDays(d, -370);
+  // โหลดผลย้อนหลังให้ครบ 100 วันเบื้องหลังให้สถิติโอกาสแพ้ครบ แล้ววาดใหม่ครั้งเดียว
+  const yr = addDays(d, -RISK_DAYS - 30);
   if (!S.share && !S.riskLoading && !(S.fullLoaded || (S.loadedFrom && yr >= S.loadedFrom))) {
     S.riskLoading = true;
     ensureFrom(yr).then(() => { S.riskLoading = false; RISK.clear(); if ((location.hash || '#today') === '#today' && S.date === d) { const y = scrollY; viewToday().then(() => scrollTo(0, y)); } }).catch(() => { S.riskLoading = false; });
@@ -751,14 +754,15 @@ function bindBackup(rerender) {
     if (await swapBackup(leg, t)) { toast(`ใช้ ${t.formula} เป็นสูตรจริงแล้ว · สูตรเดิมเก็บเป็นสำรอง`, 3500); rerender(); }
   });
 }
-// ----- โอกาสแพ้: ตามจำนวนเลขที่ซื้อวันนี้ + สถิติจริง 1 ปีของสูตรนี้ + หลังผิดติดกัน -----
+// ----- โอกาสแพ้: % ที่สูตรนี้แพ้ใน 100 วันล่าสุด (ก่อนวันที่ดู) + ตามจำนวนเลขที่ซื้อวันนี้ + หลังผิดติดกัน -----
+const RISK_DAYS = 100, RISK_MIN = 20;   // งวดน้อยกว่า RISK_MIN ใช้ค่าตามจำนวนเลขแทน
 const RISK = new Map();
 function lossRisk(leg, e, d) {
   if (!e || e.missing || e.skip || !e.buy) return null;
   const key = [leg.id, e.formula, e.mode, d, e.buy, (S.byLot.get(leg.lottery_id) || []).length].join('|');
   if (RISK.has(key)) return RISK.get(key);
   const pNow = 1 - e.buy / 100;                         // ผลออกแบบสุ่ม: แพ้เมื่อผลไม่อยู่ในเลขที่ซื้อ
-  const bt = backtestLeg({ ...leg, mode: e.mode === 'cut' ? 'cut' : leg.mode }, e.formula, addDays(d, -365), addDays(d, -1));
+  const bt = backtestLeg({ ...leg, mode: e.mode === 'cut' ? 'cut' : leg.mode }, e.formula, addDays(d, -RISK_DAYS), addDays(d, -1));
   const n = bt.length, lose = bt.filter(x => !x.hit).length;
   let streak = 0; for (let i = n - 1; i >= 0 && !bt[i].hit; i--) streak++;
   // หลังจากผิดติดกัน k งวด (หรือหลังถูก ถ้า k = 0) งวดถัดไปเคยผิดกี่ %
@@ -768,16 +772,16 @@ function lossRisk(leg, e, d) {
     if (k === 0) ok = i > 0 && bt[i - 1].hit; else for (let j = 1; j <= k; j++) if (bt[i - j].hit) { ok = false; break; }
     if (ok) { cn++; if (!bt[i].hit) cl++; }
   }
-  const r = { pNow, n, hist: n ? lose / n : null, streak, k, cn, cond: cn ? cl / cn : null };
+  const r = { pNow, p: n >= RISK_MIN ? lose / n : pNow, few: n < RISK_MIN, n, lose, hist: n ? lose / n : null, streak, k, cn, cond: cn ? cl / cn : null };
   RISK.set(key, r); return r;
 }
 const pct = (x) => x == null ? '–' : Math.round(x * 100) + '%';
 function riskLine(r) {
   if (!r) return '';
-  const hot = r.pNow >= 0.3;
+  const hot = r.p >= 0.3;
   return `<div class="risk" style="font-size:11px;line-height:1.35;margin-top:2px;color:${hot ? '#b3261e' : '#7a7468'}">
-    โอกาสแพ้ <b>${pct(r.pNow)}</b> (ซื้อ ${Math.round((1 - r.pNow) * 100)}/100)
-    ${r.n ? ` · สถิติจริง ${pct(r.hist)} <span style="opacity:.75">(${r.n} งวด)</span>` : ''}
+    โอกาสแพ้ <b>${pct(r.p)}</b> <span style="opacity:.75">${r.few ? `(สถิติมีแค่ ${r.n} งวด ใช้ตามจำนวนเลข)` : `(100 วัน แพ้ ${r.lose}/${r.n} งวด)`}</span>
+    ${r.few ? '' : ` · ตามเลขที่ซื้อวันนี้ ${pct(r.pNow)} <span style="opacity:.75">(ซื้อ ${Math.round((1 - r.pNow) * 100)}/100)</span>`}
     ${r.cn >= 5 ? ` · ${r.k ? `หลังผิด${r.streak > 3 ? ' ≥3' : ' ' + r.k} ติด` : 'หลังถูก'} เคยแพ้ต่อ ${pct(r.cond)} <span style="opacity:.75">(${r.cn})</span>` : ''}</div>`;
 }
 function legCard(leg, e) {
@@ -1714,21 +1718,25 @@ async function viewSummary() {
   const ranges = { '30': ['30 วัน', addDays(today, -29)], '90': ['90 วัน', addDays(today, -89)], 'ytd': ['ปีนี้', today.slice(0, 4) + '-01-01'], '365': ['1 ปี', addDays(today, -364)], 'all': ['ทั้งหมด', '0000'] };
   const from = ranges[ST.range][1];
   const legs = scopeLegs();
-  const rows = legs.map(leg => { const bt = backtestLeg(leg, HIST, from, today); return { leg, lot: lotOf(leg.lottery_id), bt, s: summarize(bt) }; });
-  // รวมรายวันและรายเดือน (เฉพาะขาที่เลือก)
-  const byDay = new Map();
-  for (const r of rows) for (const x of r.bt) byDay.set(x.d, (byDay.get(x.d) || 0) + x.unit * S.settings.stake);
-  const days = [...byDay.keys()].sort();
-  const byMonth = new Map();
-  for (const d of days) { const m = d.slice(0, 7); const o = byMonth.get(m) || { p: 0, win: 0, lose: 0 }; const v = byDay.get(d); o.p += v; v >= 0 ? o.win++ : o.lose++; byMonth.set(m, o); }
-  const months = [...byMonth.keys()].sort();
-  if (!ST.month || !byMonth.has(ST.month)) ST.month = months[months.length - 1];
-  const total = rows.reduce((s, r) => s + r.s.profit, 0);
-  const plays = rows.reduce((s, r) => s + r.s.plays, 0), wins = rows.reduce((s, r) => s + r.s.wins, 0);
-  const posDays = days.filter(d => byDay.get(d) >= 0).length;
-  let run = 0, peak = 0, dd = 0; for (const d of days) { run += byDay.get(d); peak = Math.max(peak, run); dd = Math.min(dd, run - peak); }
+  // เทรดจริง = สูตรตามประวัติของวันนั้น + เลขตัดเพิ่มเอง · สูตรปัจจุบัน = ถ้าใช้สูตรที่ตั้งไว้ตอนนี้ตลอดช่วง
+  const rows = legs.map(leg => { const bt = backtestLeg(leg, HIST, from, today), bc = leg.formula ? backtestLeg(leg, leg.formula, from, today, true) : [];
+    return { leg, lot: lotOf(leg.lottery_id), bt, bc, s: summarize(bt), c: summarize(bc) }; });
+  const agg = (k, sk) => {
+    const byDay = new Map(), byMonth = new Map();
+    for (const r of rows) for (const x of r[k]) byDay.set(x.d, (byDay.get(x.d) || 0) + x.unit * S.settings.stake);
+    const days = [...byDay.keys()].sort(); let run = 0, peak = 0, dd = 0;
+    for (const d of days) { const v = byDay.get(d), m = d.slice(0, 7); byMonth.set(m, (byMonth.get(m) || 0) + v); run += v; peak = Math.max(peak, run); dd = Math.min(dd, run - peak); }
+    return { byDay, byMonth, days, dd, total: run, pos: days.filter(d => byDay.get(d) >= 0).length, plays: rows.reduce((a, r) => a + r[sk].plays, 0), wins: rows.reduce((a, r) => a + r[sk].wins, 0) };
+  };
+  const R = agg('bt', 's'), C = agg('bc', 'c');
+  const days = [...new Set([...R.days, ...C.days])].sort(), months = [...new Set(days.map(d => d.slice(0, 7)))];
+  if (!ST.month || !months.includes(ST.month)) ST.month = months[months.length - 1];
+  // ประวัติสูตรเริ่มเก็บวันไหน (วันแรกที่มีการเปลี่ยนสูตรของขาที่เลือก)
+  const hs = legs.flatMap(l => (S.flog?.get((l.base ? l.base.id : l.id) + '|' + (l.mode === 'cut' ? 'cut' : 'rest')) || []).map(x => x.from_date).filter(x => x > '2000-01-01')).sort()[0];
+  const m = (v) => `<b class="${cls(v)}" style="font-family:var(--mono)">${fmt(v)}</b>`;
 
-  const key = { name: r => r.lot.draw_time + r.leg.side, plays: r => r.s.plays, rate: r => r.s.rate, profit: r => r.s.profit, maxL: r => r.s.maxL, curL: r => r.s.curL, avg: r => r.s.plays ? r.s.profit / r.s.plays : 0 };
+  const key = { name: r => r.lot.draw_time + r.leg.side, plays: r => r.s.plays, rate: r => r.s.rate, profit: r => r.s.profit, cur: r => r.c.profit, diff: r => r.c.profit - r.s.profit, crate: r => r.c.rate, maxL: r => r.s.maxL, curL: r => r.s.curL };
+  if (!key[ST.sort]) ST.sort = 'profit';
   rows.sort((a, b) => { const x = key[ST.sort](a), y = key[ST.sort](b); return (x < y ? -1 : x > y ? 1 : 0) * ST.dir; });
   const th = (k, t) => `<th data-s="${k}">${t}${ST.sort === k ? (ST.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
 
@@ -1739,27 +1747,28 @@ async function viewSummary() {
         <div class="seg" id="rg">${Object.entries(ranges).map(([k, v]) => `<button data-r="${k}" class="${ST.range === k ? 'on' : ''}">${v[0]}</button>`).join('')}</div>
         ${scopeSeg()}
       </div>
-      <p class="hint" style="margin:8px 0 0">คำนวณย้อนหลังด้วยสูตรที่ตั้งไว้ตอนนี้ของแต่ละขา · ${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout}</p>
+      <p class="hint" style="margin:8px 0 0">${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout} · ${legs.length} ขา</p>
     </div>
-    <div class="stats">
-      <div class="stat"><div class="k">กำไรรวม (บาท)</div><div class="v ${cls(total)}">${fmt(total)}</div></div>
-      <div class="stat"><div class="k">ถูก / เล่น</div><div class="v">${plays ? (wins / plays * 100).toFixed(1) : 0}%</div><div class="small muted">${fmt0(wins)}/${fmt0(plays)}</div></div>
-      <div class="stat"><div class="k">วันกำไร</div><div class="v">${posDays}/${days.length}</div></div>
-      <div class="stat"><div class="k">ติดลบสะสมลึกสุด</div><div class="v neg">${fmt(dd)}</div></div>
-    </div>
-    <div class="card"><h3>กำไรรายเดือน</h3>${monthChart(months, byMonth)}</div>
+    <div class="ovg">${[['เทรดจริง', '#0f3d2e', R, `สูตรตามวันนั้น + เลขตัดเพิ่มเอง`], ['สูตรปัจจุบัน', '#d9822b', C, 'สมมติว่าใช้สูตรตอนนี้ตลอดช่วง']].map(([t, col, o, sub]) => `<div class="card" style="padding:12px;margin:0;border-top:4px solid ${col}">
+      <b>${t}</b><div style="font-size:11.5px;color:#7a7468">${sub}</div>
+      <div style="font-size:22px;margin:4px 0">${m(o.total)}</div>
+      <div class="small">ถูก <b>${o.plays ? (o.wins / o.plays * 100).toFixed(1) : 0}%</b> <span class="muted">(${fmt0(o.wins)}/${fmt0(o.plays)})</span></div>
+      <div class="small">วันกำไร <b>${o.pos}/${o.days.length}</b></div>
+      <div class="small">ติดลบสะสมลึกสุด ${m(o.dd)}</div></div>`).join('')}</div>
+    <p class="hint" style="margin:0 4px 12px">${hs ? `ประวัติสูตรเริ่ม ${thDate(hs, { day: 'numeric', month: 'short', year: '2-digit' })}${hs > from ? ' — วันก่อนหน้านั้น "เทรดจริง" ใช้สูตรเก่าสุดที่บันทึกไว้คิดแทน จึงเป็นค่าประมาณ' : ''}` : 'ยังไม่มีบันทึกการเปลี่ยนสูตรของขาที่เลือก ทั้งสองแบบจึงต่างกันแค่เลขตัดเพิ่มเอง'}</p>
+    <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">กำไรรายเดือน</h3><span class="small"><span style="color:#0f3d2e">■</span> เทรดจริง <span style="color:#d9822b">■</span> สูตรปัจจุบัน</span></div>${monthChart2(months, R.byMonth, C.byMonth)}</div>
     <div class="card">
       <div class="row" style="justify-content:space-between"><h3 style="margin:0">รายวัน</h3>
         <select id="mon">${months.slice().reverse().map(m => `<option value="${m}" ${m === ST.month ? 'selected' : ''}>${thDate(m + '-01', { month: 'long', year: 'numeric' })}</option>`).join('')}</select></div>
-      ${dayTable(days.filter(d => d.startsWith(ST.month)), byDay)}
+      ${dayTable2(days.filter(d => d.startsWith(ST.month)), R.byDay, C.byDay)}
     </div>
     <div class="card" style="padding:10px">
       <h3 style="margin:4px 4px 8px">รายขา (${rows.length})</h3>
       <div class="tbl"><table>
-        <thead><tr>${th('name', 'ขา')}${th('plays', 'งวด')}${th('rate', 'ถูก%')}${th('profit', 'กำไร')}${th('avg', 'เฉลี่ย/งวด')}${th('maxL', 'ผิดติดสูงสุด')}${th('curL', 'ผิดติดล่าสุด')}</tr></thead>
+        <thead><tr>${th('name', 'ขา')}${th('profit', 'เทรดจริง')}${th('rate', 'ถูก%')}${th('cur', 'สูตรปัจจุบัน')}${th('crate', 'ถูก%')}${th('diff', 'ต่าง')}${th('plays', 'งวด')}${th('maxL', 'ผิดติดสูงสุด')}${th('curL', 'ผิดติดล่าสุด')}</tr></thead>
         <tbody>${rows.map(r => `<tr><td><span class="muted" style="font-family:var(--mono);font-size:12px">${tm(r.lot)}</span> ${esc(r.lot.name)} <b>${r.leg.side}</b>${r.leg.trade ? ' ●' : ''}</td>
-          <td class="mono">${r.s.plays}</td><td class="mono">${(r.s.rate * 100).toFixed(1)}</td>
-          <td class="mono ${cls(r.s.profit)}">${fmt(r.s.profit)}</td><td class="mono ${cls(r.s.profit)}">${r.s.plays ? fmt(r.s.profit / r.s.plays) : '–'}</td>
+          <td>${m(r.s.profit)}</td><td class="mono">${(r.s.rate * 100).toFixed(0)}</td><td>${m(r.c.profit)}</td><td class="mono">${(r.c.rate * 100).toFixed(0)}</td>
+          <td class="mono muted">${fmt(r.c.profit - r.s.profit)}</td><td class="mono">${r.s.plays}</td>
           <td class="mono">${r.s.maxL}</td><td class="mono ${r.s.curL >= 2 ? 'neg' : ''}">${r.s.curL}</td></tr>`).join('')}</tbody>
       </table></div>
     </div>`;
@@ -1767,6 +1776,22 @@ async function viewSummary() {
   bindStatsNav();
   $$('th[data-s]').forEach(h => h.onclick = () => { const k = h.dataset.s; ST.dir = ST.sort === k ? -ST.dir : -1; ST.sort = k; viewStats(); });
   $('#mon').onchange = (e) => { ST.month = e.target.value; viewStats(); };
+}
+// กราฟรายเดือน 2 แท่งต่อเดือน (เทรดจริง / สูตรปัจจุบัน) · ต่ำกว่าเส้น = ขาดทุน
+function monthChart2(months, A, B) {
+  if (!months.length) return '<p class="muted">ยังไม่มีข้อมูล</p>';
+  const max = Math.max(1, ...months.flatMap(x => [Math.abs(A.get(x) || 0), Math.abs(B.get(x) || 0)])), gw = Math.max(44, Math.min(90, 320 / months.length)), W = Math.max(320, months.length * gw), g = W / months.length, bw = Math.min(20, g / 2 - 5), mid = 90;
+  let o = `<div style="overflow-x:auto"><svg width="${W}" height="202" viewBox="0 0 ${W} 202"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#cfc9bc"/>`;
+  months.forEach((x, i) => { const c = i * g + g / 2; [[A, '#0f3d2e', c - bw - 1, 'เทรดจริง'], [B, '#d9822b', c + 1, 'สูตรปัจจุบัน']].forEach(([M, col, px, t]) => { const v = M.get(x) || 0, h = Math.max(1, Math.abs(v) / max * 80);
+      o += `<rect x="${px}" y="${v >= 0 ? mid - h : mid}" width="${bw}" height="${h}" rx="3" fill="${col}"><title>${thMonth(x)} ${t}: ${fmt(v)} บาท</title></rect>`; });
+    o += `<text x="${c}" y="194" font-size="11" text-anchor="middle" fill="#6b726d">${thMonth(x)}</text>`; });
+  return o + '</svg></div>';
+}
+function dayTable2(days, A, B) {
+  if (!days.length) return '<p class="muted">ยังไม่มีข้อมูล</p>';
+  let a = 0, b = 0; const v = (x) => `<td class="mono ${cls(x)}">${fmt(x)}</td>`;
+  return `<div class="tbl ov2" style="margin-top:8px"><table><thead><tr><th rowspan="2" style="text-align:left">วันที่</th><th colspan="2" style="text-align:center;color:#0f3d2e">เทรดจริง</th><th colspan="2" style="text-align:center;color:#b3620f">สูตรปัจจุบัน</th></tr><tr><th>กำไร</th><th>สะสม</th><th>กำไร</th><th>สะสม</th></tr></thead>
+    <tbody>${days.map(d => { const x = A.get(d) || 0, y = B.get(d) || 0; a += x; b += y; return `<tr><td style="text-align:left;white-space:nowrap">${['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'][new Date(d + 'T00:00:00Z').getUTCDay()]} ${+d.slice(8)}</td>${v(x)}${v(a)}${v(y)}${v(b)}</tr>`; }).join('')}</tbody></table></div>`;
 }
 function monthChart(months, byMonth) {
   if (!months.length) return '<p class="muted">ยังไม่มีข้อมูล</p>';
