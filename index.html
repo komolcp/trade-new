@@ -145,6 +145,7 @@ svg text{font-family:Sarabun,sans-serif}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="engine.js"></script>
+<script src="top3.js"></script>
 <script>
 'use strict';
 const E = window.CutEngine;
@@ -550,6 +551,8 @@ async function viewToday() {
   if ($('#lockall')) $('#lockall').onclick = async (ev2) => { const bt = ev2.currentTarget, lt = toLock.filter(x => x.e.val != null).length;
     if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = `ยืนยัน ${fmt0(toLock.reduce((a, x) => a + x.e.buy * x.e.stake, 0))} บาท?${lt ? ` (ผลออกแล้ว ${lt} ขา)` : ''}`; return; }
     bt.disabled = true; if (await lockBets(toLock, d)) { S.cutEdit = null; toast(`ล็อก ${toLock.length} ขาแล้ว`); } redrawT(); };
+  $$('[data-t3]').forEach(bt => bt.onclick = (ev2) => { ev2.stopPropagation(); const id = +bt.dataset.t3, on = !T3.open.has(id); on ? T3.open.add(id) : T3.open.delete(id); bt.classList.toggle('pri', on); $('#t3-' + id).innerHTML = on ? top3Box(S.legs.find(l => l.id === id), d) : ''; });
+  $('#list').addEventListener('click', (ev2) => { const bt = ev2.target.closest('[data-t3copy]'); if (!bt) return; const leg = S.legs.find(l => l.id === +bt.dataset.t3copy); copyText(`${lotOf(leg.lottery_id).name} บน 3 ตัว ${thDate(d)}\n${top3Pick(leg.lottery_id, d).join(' ')}`); });
   $$('[data-lock]').forEach(bt => bt.onclick = async (ev2) => { ev2.stopPropagation(); const x = ev.find(v => v.leg.id === +bt.dataset.lock); bt.disabled = true; if (await lockBets([x], d)) { S.cutEdit = null; toast('ล็อกแล้ว'); } redrawT(); });
   $$('[data-unlock]').forEach(bt => bt.onclick = async (ev2) => { ev2.stopPropagation(); if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = 'ยืนยันยกเลิก?'; return; } const x = ev.find(v => v.leg.id === +bt.dataset.unlock); if (await unlockBet(x.leg, d)) toast('ยกเลิกการล็อกแล้ว'); redrawT(); });
   if ($('#gosets')) $('#gosets').onclick = () => { ST.view = 'sets'; store.set('tn_sview', 'sets'); location.hash = '#stats'; };
@@ -848,6 +851,21 @@ function riskLine(r) {
     ${r.few ? '' : ` · ตามเลขที่ซื้อวันนี้ ${pct(r.pNow)} <span style="opacity:.75">(ซื้อ ${Math.round((1 - r.pNow) * 100)}/100)</span>`}
     ${r.cn >= 5 ? ` · ${r.k ? `หลังผิด${r.streak > 3 ? ' ≥3' : ' ' + r.k} ติด` : 'หลังถูก'} เคยแพ้ต่อ ${pct(r.cond)} <span style="opacity:.75">(${r.cn})</span>` : ''}</div>`;
 }
+// ----- บน 3 ตัว (ทางเลือก แยกจากระบบ 2 ตัว ไม่รวมในกำไร) -----
+const T3 = { open: new Set(), k: store.get('tn_t3k', 50), pay: store.get('tn_t3pay', 900), price: store.get('tn_t3price', 1) };
+const t3Cache = new Map();
+function top3Pick(lotId, d) {
+  const arr = S.byLot.get(lotId) || [], i = lowerBound(arr, d) - 1, p = i >= 0 ? arr[i] : null;
+  if (!p?.t3 || typeof Top3 === 'undefined') return null;
+  const key = p.t3 + p.b; if (!t3Cache.has(key)) t3Cache.set(key, Top3.rank(p.t3, p.b)); return t3Cache.get(key).slice(0, T3.k);
+}
+function top3Box(leg, d) {
+  const L = top3Pick(leg.lottery_id, d); if (!L) return '<div class="hint" style="margin-top:8px">งวดก่อนไม่มีผลบน 3 ตัวครบ จึงคิดไม่ได้</div>';
+  const r = resultOn(leg.lottery_id, d), win = r?.t3 ? L.includes(r.t3) : null;
+  return `<div style="margin-top:8px;background:#f3f6fc;border-radius:10px;padding:8px 10px"><div class="row" style="justify-content:space-between;gap:6px"><b style="font-size:13px">บน 3 ตัว · ${L.length} เลขแรก</b><button class="btn sm" data-t3copy="${leg.id}">คัดลอก</button></div>
+    <div style="font-family:var(--mono);font-size:12.5px;line-height:1.55;color:#12307a;margin-top:4px">${L.map(x => r?.t3 === x ? `<b style="background:#1f9d5c;color:#fff;border-radius:4px;padding:0 3px">${x}</b>` : x).join(' ')}</div>
+    <div style="font-size:11px;color:#7a7468;margin-top:4px">เรียงจากคะแนนสูงสุด · ลงทุน ${fmt0(L.length * T3.price)} บาท (${T3.price} บาท/ตัว)${win == null ? '' : win ? ' · <b class="pos">ถูก</b>' : ` · ออก ${r.t3} <span class="neg">ไม่ถูก</span>`} · ไม่รวมในกำไร</div></div>`;
+}
 function legCard(leg, e) {
   const lot = lotOf(leg.lottery_id);
   if (!e) return `<div class="leg ${leg.trade ? '' : 'off'}"><div class="hd"><div class="tm">${tm(lot)}</div><div><div class="nm">${esc(lot.name)}<span class="sd">${leg.side}</span></div><div class="sub">ยังไม่มีผลย้อนหลังให้คำนวณ</div></div><div></div></div></div>`;
@@ -882,8 +900,10 @@ function legCard(leg, e) {
         ${e.mode === 'cut' ? '' : `<button class="btn sm" data-copy="cut" data-id="${leg.id}">คัดลอก Cut (${e.n})</button>`}
         ${S.share || S.date > addDays(todayBKK(), 1) || e.skip ? '' : e.bet ? `<button class="btn sm ghost" data-unlock="${leg.id}">ยกเลิกซื้อแล้ว</button>` : leg.trade || e.mode === 'cut' ? `<button class="btn sm" data-lock="${leg.id}" style="color:#1e6b34">✓ ซื้อแล้ว</button>` : ''}
         ${S.share || editing || e.bet || e.mode === 'cut' ? '' : `<button class="btn sm" data-exedit="${leg.id}" style="color:#b3261e">✂ ตัดเพิ่ม${exN ? ` (${exN})` : ''}</button>`}`}
+        ${leg.side === 'บน' && !S.share && !e.missing ? `<button class="btn sm ${T3.open.has(leg.id) ? 'pri' : ''}" data-t3="${leg.id}">บน 3 ตัว</button>` : ''}
         <button class="btn sm ${S.histOpen.has(leg.id) ? 'pri' : ''}" data-hist="${leg.id}">ผลย้อนหลัง</button>
       </div>
+      <div id="t3-${leg.id}">${T3.open.has(leg.id) ? top3Box(leg, S.date) : ''}</div>
       ${backupBox(leg, S.date)}
       ${formulaHistoryBox(leg)}
       <div class="row" style="margin-top:0">
@@ -1096,7 +1116,7 @@ function parsePasted(text, fallbackDate) {
 const ST = { ovx: store.get('tn_ovx', false), range: store.get('tn_range', '90'), scope: store.get('tn_scope', 'trade'), sort: 'profit', dir: -1, month: null,
   view: store.get('tn_sview', 'sum'), ym: null, year: null, unit: store.get('tn_unit', 'u') };
 function statsNav() {
-  const v = [['sum', 'ภาพรวม'], ['legs', 'รายขา × วัน'], ['cal', 'ปฏิทินปี'], ['opt', 'แนะนำสูตร'], ['trial', `สำรอง${S.trials?.length ? ' (' + S.trials.length + ')' : ''}`], ['sets', `ชุดสูตร${S.sets?.length ? ' (' + S.sets.length + ')' : ''}`], ['extra', '✂ ตัดเพิ่มเอง']];
+  const v = [['sum', 'ภาพรวม'], ['legs', 'รายขา × วัน'], ['cal', 'ปฏิทินปี'], ['opt', 'แนะนำสูตร'], ['trial', `สำรอง${S.trials?.length ? ' (' + S.trials.length + ')' : ''}`], ['sets', `ชุดสูตร${S.sets?.length ? ' (' + S.sets.length + ')' : ''}`], ['top3', 'บน 3 ตัว'], ['extra', '✂ ตัดเพิ่มเอง']];
   return `<div class="seg" id="sv" style="margin-bottom:10px;flex-wrap:wrap">${v.map(([k, t]) => `<button data-v="${k}" class="${ST.view === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
 }
 function bindStatsNav() {
@@ -1122,6 +1142,7 @@ async function viewStats() {
   if (ST.view === 'opt') return viewOptimize();
   if (ST.view === 'trial') return viewTrials();
   if (ST.view === 'sets') return viewSets();
+  if (ST.view === 'top3') return viewTop3();
   if (ST.view === 'extra') return viewExtraStats();
   return viewSummary();
 }
@@ -1620,6 +1641,33 @@ async function viewSets() {
     if (!sure(bt, `ยืนยันเปลี่ยนสูตร ${n} ขา?`)) return; bt.disabled = true; await applySet(set); RISK.clear(); again(); });
   $$('[data-fsd]').forEach(bt => bt.onclick = async () => { const set = setOf(bt); if (!sure(bt, 'ยืนยันลบชุดนี้?')) return;
     const { error } = await sb.from('formula_sets').delete().eq('id', set.id); if (error) return toast('ลบไม่สำเร็จ: ' + errMsg(error), 4000); S.sets = S.sets.filter(x => x !== set); toast('ลบชุดแล้ว'); again(); });
+}
+
+// ----- บน 3 ตัว: ผลตั้งแต่ 1 พ.ย. 69 (หลังข้อมูลที่ใช้สร้างตาราง จึงเป็นผลที่ไม่เคยเห็น) -----
+async function viewTop3() {
+  const today = todayBKK(), from = addDays(Top3.until, 1); await needFrom(addDays(from, -30));
+  const all = T3.all, legs = S.legs.filter(l => l.side === 'บน' && (all ? lotOf(l.lottery_id)?.active : l.trade));
+  const rows = legs.map(l => { const arr = S.byLot.get(l.lottery_id) || []; let n = 0, w = 0; const hit = [];
+    for (let i = 1; i < arr.length; i++) { const x = arr[i]; if (x.d < from || x.d > today || !x.t3) continue; const L = top3Pick(l.lottery_id, x.d); if (!L) continue; n++; if (L.includes(x.t3)) { w++; hit.push(x); } }
+    return { l, lot: lotOf(l.lottery_id), n, w, hit, p: (w * T3.pay - n * T3.k) * T3.price }; }).filter(r => r.n);
+  const n = rows.reduce((a, r) => a + r.n, 0), w = rows.reduce((a, r) => a + r.w, 0), p = rows.reduce((a, r) => a + r.p, 0), even = T3.k / 1000, sd = Math.sqrt(n * even * (1 - even)), [tp, be] = Top3.TEST[T3.k];
+  const m = (v) => `<b class="${cls(v)}" style="font-family:var(--mono)">${fmt(v)}</b>`, hits = rows.flatMap(r => r.hit.map(x => ({ ...x, r }))).sort((a, b) => b.d.localeCompare(a.d));
+  $('#app').innerHTML = `
+    ${statsNav()}
+    <div class="card"><b>บน 3 ตัว</b> <span class="small muted">ทางเลือก ใช้เฉพาะวันที่ต้องการ</span>
+      <div class="row" style="margin-top:8px;gap:8px"><label class="small">จำนวนเลข <select id="t3k">${Object.keys(Top3.TEST).map(k => `<option ${+k === T3.k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <label class="small">จ่ายบาทละ <input type="number" id="t3pay" min="1" value="${T3.pay}" style="width:80px"></label>
+        <label class="small">บาท/ตัว <input type="number" id="t3price" min="1" value="${T3.price}" style="width:70px"></label>
+        <label class="small"><input type="checkbox" id="t3all" ${all ? 'checked' : ''}> ทุกตลาด</label></div>
+      <p style="margin:8px 0 0;font-size:13px">${T3.k} เลขจาก 1,000: ทดสอบ 1 ปี ถูก <b>${tp}%</b> (ถ้าสุ่ม ${T3.k / 10}%) · คุ้มทุนเมื่อจ่ายอย่างน้อย <b>${be}</b> <span class="${T3.pay > be ? 'pos' : 'neg'}">${T3.pay > be ? `จ่าย ${T3.pay} เหลือราว ${((tp / 100 * T3.pay / T3.k - 1) * 100).toFixed(1)}% ของเงินลง` : `จ่าย ${T3.pay} ไม่คุ้ม`}</span></p>
+      <p class="hint" style="margin:6px 0 0">ดูเลขของแต่ละขาที่ เทรดวันนี้ → เปิดการ์ดขาบน → บน 3 ตัว</p></div>
+    <div class="stats"><div class="stat"><div class="k">ถูก (ตั้งแต่ ${thDate(from, { day: 'numeric', month: 'short', year: '2-digit' })})</div><div class="v">${w}/${fmt0(n)}</div><div class="small muted">${n ? (w / n * 100).toFixed(2) : 0}% · ถ้าสุ่มราว ${(n * even).toFixed(0)} ± ${sd.toFixed(0)} ครั้ง</div></div>
+      <div class="stat"><div class="k">กำไรถ้าซื้อทุกงวด (บาท)</div><div class="v ${cls(p)}">${fmt(p)}</div><div class="small muted">ลงทุน ${fmt0(n * T3.k * T3.price)}</div></div></div>
+    ${rows.length ? `<div class="tbl" style="max-height:none"><table><thead><tr><th style="text-align:left">ตลาด</th><th>งวด</th><th>ถูก</th><th>กำไร</th></tr></thead><tbody>${rows.sort((a, b) => b.p - a.p).map(r => `<tr><td style="text-align:left"><span class="muted" style="font-family:var(--mono);font-size:11.5px">${tm(r.lot)}</span> ${esc(r.lot.name)}</td><td class="mono">${r.n}</td><td class="mono">${r.w}</td><td>${m(r.p)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="card muted">ยังไม่มีผลหลังวันที่ใช้สร้างตาราง</div>'}
+    ${hits.length ? `<div class="card" style="padding:10px;margin-top:10px"><b>งวดที่ถูกล่าสุด</b>${hits.slice(0, 30).map(x => `<div class="row" style="justify-content:space-between;padding:5px 2px;border-top:1px dashed var(--line);font-size:13px"><span>${thDate(x.d, { day: 'numeric', month: 'short', year: '2-digit' })} ${esc(x.r.lot.name)}</span><b style="font-family:var(--mono)">${x.t3}</b></div>`).join('')}</div>` : ''}`;
+  bindStatsNav();
+  const set = (k, key, f) => { $(k).onchange = (e) => { T3[key] = f(e.target); store.set('tn_t3' + key, T3[key]); viewTop3(); }; };
+  set('#t3k', 'k', t => +t.value); set('#t3pay', 'pay', t => Math.max(1, +t.value || 900)); set('#t3price', 'price', t => Math.max(1, +t.value || 1)); set('#t3all', 'all', t => t.checked);
 }
 
 // ----- สถิติเลขที่ตัดเพิ่มเอง: ช่วยหรือทำให้เสีย -----
