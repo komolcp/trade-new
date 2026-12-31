@@ -740,12 +740,12 @@ function backupBox(leg, d) {
     <button class="btn sm" data-bkset="${id}" data-mode="${mode}">ตั้งสำรอง</button><span class="muted" style="font-size:11px">หรือเลือกจาก สถิติ → แนะนำสูตร</span></div>`;
   const st = backupStats(leg, t), ev = evalLeg(leg, d, t.formula);
   const b = (u) => `<b class="${cls(u)}" style="font-family:var(--mono)">${fmt(u * S.settings.stake)}</b>`;
-  const ready = st.b.n >= MIN_BK && st.diff > 0;
+  const ready = st.b.n >= MIN_BK && st.diff > 0, g = gate30(leg, t);
   return `<div style="margin-top:8px;background:${ready ? '#eef8f1' : '#f6f3ec'};border-radius:10px;padding:8px 10px;font-size:12.5px">
     <div><b>สำรอง</b> <span style="font-family:var(--mono)">${esc(t.formula)}</span>${t.tag && TAGS.some(x => x[0] === t.tag) ? ' ' + tagChip(t.tag) : t.tag ? ` <span class="muted">(${esc(t.tag)})</span>` : ''}
       ${ev && !ev.missing ? `<span class="muted"> · วันนี้${ev.skip ? 'ไม่เล่น' : ` ตัด ${100 - ev.buy} ซื้อ ${ev.buy}`}</span>` : ''}</div>
     <div style="font-size:11.5px;color:#7a7468;margin-top:2px">ตั้งแต่ ${thDate(t.started, { day: 'numeric', month: 'short' })} · ${st.b.n} งวด · สำรอง ${b(st.b.u)} · จริง ${b(st.r.u)} · ส่วนต่าง ${b(st.diff)}
-      ${st.b.n < MIN_BK ? ` · ควรดูอีก ${MIN_BK - st.b.n} งวด` : ready ? ' · <b style="color:#1e6b34">สำรองดีกว่า</b>' : ''}</div>
+      ${st.b.n < MIN_BK ? ` · ควรดูอีก ${MIN_BK - st.b.n} งวด` : ready ? ' · <b style="color:#1e6b34">สำรองดีกว่า</b>' : ''}<br>30 วันล่าสุด: สำรอง ${b(g.b.p30 / S.settings.stake)} · สูตรจริง ${b(g.r.p30 / S.settings.stake)} ${g.ok ? '<span class="pos">✓ ใช้แทนได้</span>' : '<span class="neg">✗ ไม่กำไร จะถามก่อนเปลี่ยน</span>'}</div>
     <div class="row" style="margin-top:6px;gap:6px"><button class="btn sm ${ready ? 'pri' : ''}" data-bkswap="${t.id}">⇄ ใช้สำรองเป็นสูตรจริง</button><button class="btn sm ghost" data-bkdel="${t.id}">ลบสำรอง</button></div></div>`;
 }
 // ----- ประวัติสูตรรายวัน: ดูสูตรที่เคยใช้ + ผล แล้วกลับไปใช้สูตรเดิมได้ -----
@@ -801,6 +801,35 @@ async function swapBackup(leg, t) {
   if (old) await setBackup(leg, old, 'เดิม');
   return true;
 }
+// ----- เงื่อนไขก่อนใช้สำรองเป็นสูตรจริง: สำรองต้องกำไรใน 30 วันล่าสุด · ถ้าไม่ผ่าน ถามก่อนว่าจะใช้สูตรใด -----
+const GATE_MIN = 10;   // งวดขั้นต่ำใน 30 วัน
+function gate30(leg, t) {
+  const today = todayBKK(), a = addDays(today, -29), z = addDays(today, -89), one = (f) => { const bt = f ? backtestLeg(leg, f, z, today, true) : []; const c = summarize(bt.filter(x => x.d >= a)); return { p30: c.profit, n: c.plays, p90: summarize(bt).profit }; };
+  const b = one(t.formula), r = one(leg.formula); return { b, r, ok: b.n >= GATE_MIN && b.p30 > 0 };
+}
+// items: [{leg, t, g}] → คืนรายการที่จะสลับ หรือ null ถ้ายกเลิก
+function askSwap(items) {
+  return new Promise((done) => {
+    const pass = items.filter(x => x.g.ok), fail = items.filter(x => !x.g.ok), pick = new Map(), one = items.length === 1, less = pass.filter(x => x.g.b.p30 < x.g.r.p30).length;
+    const m = (v) => `<b class="${cls(v)}" style="font-family:var(--mono)">${fmt(v)}</b>`, el = document.createElement('div');
+    el.id = 'askSwap'; el.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(20,25,22,.5);display:flex;align-items:center;justify-content:center;padding:14px';
+    const opt = (i, k, name, f, v) => `<button data-i="${i}" data-k="${k}" style="flex:1;min-width:0;text-align:left;font-family:inherit;cursor:pointer;border-radius:10px;padding:8px 10px;border:2px solid ${pick.get(i) === k ? '#0f3d2e' : 'var(--line)'};background:${pick.get(i) === k ? '#e6f4ea' : '#fff'}"><div style="font-size:12.5px;font-weight:700">${pick.get(i) === k ? '● ' : '○ '}${name}</div><div style="font-family:var(--mono);font-size:12px;overflow-wrap:anywhere">${esc(f || '—')}</div><div style="font-size:11.5px;color:#7a7468">30 วัน ${m(v.p30)}<br>90 วัน ${m(v.p90)}</div></button>`;
+    const close = (v) => { el.remove(); document.removeEventListener('keydown', key); done(v); }, key = (e) => { if (e.key === 'Escape') close(null); };
+    const draw = () => { const y = $('.aswl', el)?.scrollTop || 0, wait = fail.filter((_, i) => !pick.has(i)).length, n = pass.length + [...pick.values()].filter(k => k === 'b').length;
+      el.innerHTML = `<div role="dialog" aria-modal="true" style="background:#fffdf8;border-radius:16px;max-width:520px;width:100%;max-height:88vh;display:flex;flex-direction:column;padding:16px">
+        <b style="font-size:17px">${fail.length ? 'จะใช้สูตรใด?' : 'ใช้สำรองเป็นสูตรจริง'}</b>
+        ${pass.length ? `<div class="small" style="margin-top:6px"><span class="pos">✓ ${pass.length} ขา สำรองกำไรใน 30 วัน จะเปลี่ยนให้</span>${less ? `<br><span class="warn">ในนี้ ${less} ขา สำรองได้น้อยกว่าสูตรจริงใน 30 วันเดียวกัน</span>` : ''}</div>` : ''}
+        ${fail.length ? `<div class="small" style="margin-top:6px"><span class="neg">${fail.length} ขา สำรองไม่กำไรใน 30 วัน</span> เลือกสูตรของแต่ละขา</div>
+          ${one || fail.length === 1 ? '' : `<div class="row" style="margin-top:8px;gap:6px"><button class="btn sm" data-all="r">ใช้สูตรจริงเดิมทั้งหมด</button><button class="btn sm ghost" data-all="b">ใช้สำรองทั้งหมด</button></div>`}
+          <div class="aswl" style="overflow:auto;margin-top:8px;min-height:0">${fail.map((x, i) => `<div style="padding:8px 0;border-top:1px dashed var(--line)"><div style="font-size:14px;margin-bottom:5px"><b>${esc(lotOf(x.leg.lottery_id).name)}</b> <span class="chip">${x.leg.side}</span>${x.g.b.n < GATE_MIN ? ` <span class="warn" style="font-size:11.5px">มีผลแค่ ${x.g.b.n} งวด</span>` : ''}</div><div style="display:flex;gap:8px">${opt(i, 'r', 'สูตรจริงเดิม', x.leg.formula, x.g.r)}${opt(i, 'b', 'สำรอง', x.t.formula, x.g.b)}</div></div>`).join('')}</div>` : ''}
+        <div class="row" style="margin-top:12px;gap:8px"><button class="btn pri" id="aswOk" ${wait ? 'disabled' : ''}>${wait ? `เลือกอีก ${wait} ขา` : n ? `เปลี่ยนสูตรจริง ${n} ขา` : 'ใช้สูตรจริงเดิม'}</button><button class="btn ghost" id="aswNo">ยกเลิก</button></div></div>`;
+      if ($('.aswl', el)) $('.aswl', el).scrollTop = y;
+      $$('[data-k]', el).forEach(b => b.onclick = () => { pick.set(+b.dataset.i, b.dataset.k); draw(); });
+      $$('[data-all]', el).forEach(b => b.onclick = () => { fail.forEach((_, i) => pick.set(i, b.dataset.all)); draw(); });
+      $('#aswOk', el).onclick = () => close([...pass, ...fail.filter((_, i) => pick.get(i) === 'b')]); $('#aswNo', el).onclick = () => close(null); };
+    el.onclick = (e) => { e.stopPropagation(); if (e.target === el) close(null); }; document.addEventListener('keydown', key); document.body.append(el); draw();
+  });
+}
 function bindBackup(rerender) {
   const legById = (id, mode) => { const l = S.legs.find(x => x.id === id); return !l ? null : mode === 'cut' ? cutLeg(l) : l; };
   const tOf = (id) => S.trials.find(t => t.id === id);
@@ -822,8 +851,9 @@ function bindBackup(rerender) {
   });
   $$('[data-bkswap]').forEach(bt => bt.onclick = async (e) => {
     e.stopPropagation(); const t = tOf(+bt.dataset.bkswap); if (!t) return; const leg = legById(t.leg_id, t.mode);
-    const st = backupStats(leg, t);
-    if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = bt.dataset.f ? `ใช้ ${bt.dataset.f} แทน?` : 'ยืนยันสลับ?'; bt.classList.add('pri'); if (bt.dataset.f) Object.assign(bt.style, { background: '#0f3d2e', color: '#fff', whiteSpace: 'normal' }); return; }
+    const g = gate30(leg, t);
+    if (!g.ok) { const r = await askSwap([{ leg, t, g }]); if (!r?.length) return; }   // ไม่ผ่าน 30 วัน → ถามก่อน
+    else if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = bt.dataset.f ? `ใช้ ${bt.dataset.f} แทน? (30 วัน ${fmt(g.b.p30)})` : 'ยืนยันสลับ?'; bt.classList.add('pri'); if (bt.dataset.f) Object.assign(bt.style, { background: '#0f3d2e', color: '#fff', whiteSpace: 'normal' }); return; }
     bt.disabled = true; if (await swapBackup(leg, t)) { toast(`ใช้ ${t.formula} แล้ว เริ่ม${effFrom(t.leg_id, t.mode) > todayBKK() ? 'พรุ่งนี้' : 'วันนี้'} · สูตรเดิมเป็นสำรอง กดอีกครั้งเพื่อสลับกลับ`, 4000); RISK.clear(); } rerender();
   });
 }
@@ -1435,7 +1465,7 @@ async function viewTrials() {
     </div>
     ${rows.length ? `<div class="card" style="border:2px solid #0f3d2e"><b>ใช้สำรองเป็นสูตรจริง</b>
       <div class="row" style="margin-top:8px;gap:8px"><button class="btn pri" data-swall="all">⇄ ทุกขา (${rows.length})</button>${better && better < rows.length ? `<button class="btn" data-swall="better">⇄ เฉพาะที่สำรองดีกว่า (${better})</button>` : ''}</div>
-      <p class="hint" style="margin:6px 0 0">สูตรเดิมกลายเป็นสำรอง และเก็บเป็นชุดสูตรให้ด้วย · ขาที่ผลวันนี้ออกแล้ว เริ่มพรุ่งนี้</p></div>` : ''}
+      <p class="hint" style="margin:6px 0 0">เปลี่ยนให้เฉพาะขาที่สำรอง<b>กำไรใน 30 วันล่าสุด</b> ขาที่ไม่กำไรจะถามก่อน · สูตรเดิมกลายเป็นสำรอง และเก็บเป็นชุดสูตรให้ด้วย · ขาที่ผลวันนี้ออกแล้ว เริ่มพรุ่งนี้</p></div>` : ''}
     <div class="card"><b>ตั้งสำรองหลายขาในครั้งเดียว</b>
       <div class="row" style="margin-top:8px;gap:6px"><input type="text" id="bkf" value="${esc(TR.f ?? bkDef)}" placeholder="สูตร เช่น A,Y" style="width:120px;font-family:var(--mono)">
         <select id="bks"><option value="trade">ขาที่เทรดทั้งหมด</option>${[1, 2, 3].map(n => `<option value="${n}" ${TR.s === String(n) ? 'selected' : ''}>${esc(slipName(n))} (${S.legs.filter(l => l.trade && (l.slip || 1) === n).length} ขา)</option>`).join('')}</select>
@@ -1461,8 +1491,8 @@ async function viewTrials() {
   $$('#trs button').forEach(bt => bt.onclick = () => { TR.sort = bt.dataset.s; store.set('tn_trsort', TR.sort); viewTrials(); });
   bindBackup(viewTrials);
   $$('[data-swall]').forEach(bt => bt.onclick = async () => {
-    const L = bt.dataset.swall === 'all' ? rows : rows.filter(r => r.b.n && r.diff > 0);
-    if (!bt.dataset.sure) { bt.dataset.sure = 1; bt.textContent = `ยืนยันเปลี่ยนสูตรจริง ${L.length} ขา?`; return; }
+    const cand = (bt.dataset.swall === 'all' ? rows : rows.filter(r => r.b.n && r.diff > 0)).map(r => ({ leg: r.leg, t: r.t, g: gate30(r.leg, r.t) }));
+    const L = await askSwap(cand); if (!L) return; if (!L.length) return toast('ใช้สูตรจริงเดิมทุกขา');
     $$('[data-swall]').forEach(x => { x.disabled = true; });
     const rest = L.filter(r => r.t.mode !== 'cut').map(r => r.leg), t = new Date(), hm = [t.getHours(), t.getMinutes(), t.getSeconds()].map(x => String(x).padStart(2, '0')).join(':');
     if (rest.length && !(await saveSet(`ก่อนใช้สำรอง (${thDate(todayBKK(), { day: 'numeric', month: 'short' })} ${hm})`, rest, true))) return viewTrials();
