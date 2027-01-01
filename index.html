@@ -78,7 +78,7 @@ h3{font-size:15.5px;margin:2px 0 8px}
 .grid .x{background:#fbe1df;color:#e08f88;text-decoration:line-through;font-weight:700}
 .grid .x.ct{background:#e9e2f7;color:#8d6fc4}
 .leg .cutln s.ct{color:#6d3fae}
-.gr{display:inline-block;min-width:20px;text-align:center;border-radius:6px;padding:0 5px;margin-right:5px;font-size:13px;font-weight:700;color:#fff;line-height:1.5}
+.gr{display:inline-block;width:21px;height:21px;text-align:center;border-radius:50%;padding:0;margin-right:5px;font-size:12.5px;font-weight:700;color:#fff;line-height:21px;font-family:Sarabun,sans-serif;vertical-align:middle}
 .gA{background:#1e8e3e}.gB{background:#1a73e8}.gC{background:#f4c20d;color:#3a2e00}.gD{background:#f57c00}.gE{background:#dc4534}.gF{background:#7b1414}.gN{background:#cfc9bc;color:#5c564a}
 #actbar{position:sticky;top:calc(env(safe-area-inset-top) + 40px);z-index:19;background:#6d3fae;color:#fff;padding:7px 14px;display:flex;align-items:center;gap:10px;font-size:14px}
 #actbar[hidden]{display:none} #actbar .btn{margin-left:auto;white-space:nowrap;color:#4a2a80;background:#fff}
@@ -772,7 +772,7 @@ function todayTable(ev, d) {
       : [...e.cut].sort().map(k => e.extra?.has(k) ? `<s style="color:#d93025">${k}</s>` : k).join(',\u200b');
     return `<tr style="${bg}" data-time="${esc(lot.draw_time || '')}">
       <td style="${c};text-align:center">${i + 1}</td>
-      <td style="${c};text-align:left;white-space:nowrap;font-weight:600">${grChip(e.gr)}${esc(lot.name)}${x.leg.trade ? '' : ' <span class="muted small">(ไม่เทรด)</span>'}</td>
+      <td style="${c};text-align:left;white-space:nowrap;font-weight:600">${e.gr ? grChip(e.gr) : gTag(x.leg, e.formula, d)}${esc(lot.name)}${x.leg.trade ? '' : ' <span class="muted small">(ไม่เทรด)</span>'}</td>
       <td style="${c};font-family:var(--mono);font-size:12.5px">${tm(lot)}</td>
       <td style="${c};text-align:center">${x.leg.side}</td>
       ${showSlip ? `<td style="${c};text-align:center">${x.leg.trade ? slipSeg(x.leg) : ''}</td>` : ''}
@@ -870,13 +870,13 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('focus', refreshShared);
 function trialBadge(leg, e) {
   if (S.share || sameF(e.formula, leg.formula)) return '';
-  return ` <span class="chip" style="font-size:11px">${S.date >= todayBKK() ? 'พรุ่งนี้เปลี่ยนเป็น' : 'ตอนนั้นใช้สูตรนี้ · ปัจจุบัน'} <span style="font-family:var(--mono)">${esc(leg.formula || '—')}</span></span>`;
+  return ` <span class="chip" style="font-size:11px">${S.date >= todayBKK() ? 'พรุ่งนี้เปลี่ยนเป็น' : 'ตอนนั้นใช้สูตรนี้ · ปัจจุบัน'} ${gTag(leg, leg.formula)}<span style="font-family:var(--mono)">${esc(leg.formula || '—')}</span></span>`;
 }
 const MIN_BK = 20;
 function backupChip(leg) {
   const t = S.share ? null : backupOf(leg); if (!t) return '';
   const st = backupStats(leg, t);
-  return ` <button class="chip" data-bkswap="${t.id}" data-f="${esc(t.formula)}" title="ใช้สูตรสำรองเป็นสูตรจริง" style="font-size:12px;font-family:inherit;cursor:pointer;padding:3px 9px;white-space:nowrap;border:1px solid ${st.diff > 0 ? '#1f9d5c' : '#cfc9bc'};background:${st.diff > 0 ? '#e6f4ea' : '#fff'};color:${st.diff > 0 ? '#1e6b34' : '#6b665b'}">⇄ สำรอง${st.b.n ? ' ' + (st.diff >= 0 ? '▲' : '▼') + fmt0(Math.abs(st.diff * S.settings.stake)) : ''}</button>`;
+  return ` <button class="chip" data-bkswap="${t.id}" data-f="${esc(t.formula)}" title="ใช้สูตรสำรองเป็นสูตรจริง" style="font-size:12px;font-family:inherit;cursor:pointer;padding:3px 9px;white-space:nowrap;border:1px solid ${st.diff > 0 ? '#1f9d5c' : '#cfc9bc'};background:${st.diff > 0 ? '#e6f4ea' : '#fff'};color:${st.diff > 0 ? '#1e6b34' : '#6b665b'}">⇄ สำรอง ${gTag(leg, t.formula)}${st.b.n ? ' ' + (st.diff >= 0 ? '▲' : '▼') + fmt0(Math.abs(st.diff * S.settings.stake)) : ''}</button>`;
 }
 function backupBox(leg, d) {
   if (S.share) return '';
@@ -888,7 +888,7 @@ function backupBox(leg, d) {
   const b = (u) => `<b class="${cls(u)}" style="font-family:var(--mono)">${fmt(u * S.settings.stake)}</b>`;
   const ready = st.b.n >= MIN_BK && st.diff > 0, g = gate30(leg, t);
   return `<div style="margin-top:8px;background:${ready ? '#eef8f1' : '#f6f3ec'};border-radius:10px;padding:8px 10px;font-size:12.5px">
-    <div><b>สำรอง</b> <span style="font-family:var(--mono)">${esc(t.formula)}</span>${t.tag && TAGS.some(x => x[0] === t.tag) ? ' ' + tagChip(t.tag) : t.tag ? ` <span class="muted">(${esc(t.tag)})</span>` : ''}
+    <div><b>สำรอง</b> ${gTag(leg, t.formula)}<span style="font-family:var(--mono)">${esc(t.formula)}</span>${t.tag && TAGS.some(x => x[0] === t.tag) ? ' ' + tagChip(t.tag) : t.tag ? ` <span class="muted">(${esc(t.tag)})</span>` : ''}
       ${ev && !ev.missing ? `<span class="muted"> · วันนี้${ev.skip ? 'ไม่เล่น' : ` ตัด ${100 - ev.buy} ซื้อ ${ev.buy}`}</span>` : ''}</div>
     <div style="font-size:11.5px;color:#7a7468;margin-top:2px">ตั้งแต่ ${thDate(t.started, { day: 'numeric', month: 'short' })} · ${st.b.n} งวด · สำรอง ${b(st.b.u)} · จริง ${b(st.r.u)} · ส่วนต่าง ${b(st.diff)}
       ${st.b.n < MIN_BK ? ` · ควรดูอีก ${MIN_BK - st.b.n} งวด` : ready ? ' · <b style="color:#1e6b34">สำรองดีกว่า</b>' : ''}<br>30 วันล่าสุด: สำรอง ${b(g.b.p30 / S.settings.stake)} · สูตรจริง ${b(g.r.p30 / S.settings.stake)} ${g.ok ? '<span class="pos">✓ ใช้แทนได้</span>' : '<span class="neg">✗ ไม่กำไร จะถามก่อนเปลี่ยน</span>'}</div>
@@ -919,7 +919,7 @@ function formulaHistoryBox(leg) {
     const r30 = sum(p.formula, d30, addDays(today, -1)), r90 = sum(p.formula, d90, addDays(today, -1));
     const range = p.from === '2000-01-01' ? `ก่อน ${thDate(addDays(p.to, 1), { day: 'numeric', month: 'short' })}` : `${thDate(p.from, { day: 'numeric', month: 'short' })}${cur ? ' – ปัจจุบัน' : ' – ' + thDate(p.to, { day: 'numeric', month: 'short' })}`;
     return `<div style="padding:7px 9px;border-top:1px solid var(--line);${cur ? 'background:#eef8f1;' : ''}">
-      <div class="row" style="justify-content:space-between;gap:6px"><span><b style="font-family:var(--mono)">${esc(p.formula || '—')}</b>${cur ? ' <span class="chip" style="font-size:10.5px">ใช้อยู่</span>' : ''}</span>
+      <div class="row" style="justify-content:space-between;gap:6px"><span>${gTag(L, p.formula)}<b style="font-family:var(--mono)">${esc(p.formula || '—')}</b>${cur ? ' <span class="chip" style="font-size:10.5px">ใช้อยู่</span>' : ''}</span>
         ${cur ? '' : `<button class="btn sm" data-revert="${esc(p.formula)}" data-legkey="${key}">↩ กลับไปใช้</button>`}</div>
       <div style="font-size:11.5px;color:#7a7468;margin-top:2px">${range} · ตอนที่ใช้ ${b(used.u)} <span style="opacity:.8">(${used.n} งวด${p.from === '2000-01-01' ? ' ล่าสุด' : ''})</span></div>
       <div style="font-size:11.5px;color:#7a7468">ถ้าใช้ 30 วันล่าสุด ${b(r30.u)} · 90 วัน ${b(r90.u)}</div></div>`;
@@ -959,7 +959,7 @@ function askSwap(items) {
     const pass = items.filter(x => x.g.ok), fail = items.filter(x => !x.g.ok), pick = new Map(), one = items.length === 1, less = pass.filter(x => x.g.b.p30 < x.g.r.p30).length;
     const m = (v) => `<b class="${cls(v)}" style="font-family:var(--mono)">${fmt(v)}</b>`, el = document.createElement('div');
     el.id = 'askSwap'; el.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(20,25,22,.5);display:flex;align-items:center;justify-content:center;padding:14px';
-    const opt = (i, k, name, f, v) => `<button data-i="${i}" data-k="${k}" style="flex:1;min-width:0;text-align:left;font-family:inherit;cursor:pointer;border-radius:10px;padding:8px 10px;border:2px solid ${pick.get(i) === k ? '#0f3d2e' : 'var(--line)'};background:${pick.get(i) === k ? '#e6f4ea' : '#fff'}"><div style="font-size:12.5px;font-weight:700">${pick.get(i) === k ? '● ' : '○ '}${name}</div><div style="font-family:var(--mono);font-size:12px;overflow-wrap:anywhere">${esc(f || '—')}</div><div style="font-size:11.5px;color:#7a7468">30 วัน ${m(v.p30)}<br>90 วัน ${m(v.p90)}</div></button>`;
+    const opt = (i, k, name, f, v) => `<button data-i="${i}" data-k="${k}" style="flex:1;min-width:0;text-align:left;font-family:inherit;cursor:pointer;border-radius:10px;padding:8px 10px;border:2px solid ${pick.get(i) === k ? '#0f3d2e' : 'var(--line)'};background:${pick.get(i) === k ? '#e6f4ea' : '#fff'}"><div style="font-size:12.5px;font-weight:700">${pick.get(i) === k ? '● ' : '○ '}${name}</div><div style="font-family:var(--mono);font-size:12px;overflow-wrap:anywhere">${gTag(fail[i].leg, f)}${esc(f || '—')}</div><div style="font-size:11.5px;color:#7a7468">30 วัน ${m(v.p30)}<br>90 วัน ${m(v.p90)}</div></button>`;
     const close = (v) => { el.remove(); document.removeEventListener('keydown', key); done(v); }, key = (e) => { if (e.key === 'Escape') close(null); };
     const draw = () => { const y = $('.aswl', el)?.scrollTop || 0, wait = fail.filter((_, i) => !pick.has(i)).length, n = pass.length + [...pick.values()].filter(k => k === 'b').length;
       el.innerHTML = `<div role="dialog" aria-modal="true" style="background:#fffdf8;border-radius:16px;max-width:520px;width:100%;max-height:88vh;display:flex;flex-direction:column;padding:16px">
@@ -1038,11 +1038,16 @@ function gradeRule([a, b, c]) {
   return a || b || c ? 'E' : 'F';
 }
 let GRC = null;
-function gradeOf(leg, formula, d) {   // null = ยังโหลดผลไม่ครบปี
-  GRC ||= (() => { const c = store.get('tn_grades', {}); return c.v === 1 ? c : { v: 1, m: {} }; })();
+function gradeKey(leg, formula, d) {
   const arr = S.byLot.get(leg.lottery_id) || [], last = arr[lowerBound(arr, d) - 1]?.d || '', used = E.parseFormula(formula);
-  const k = [leg.lottery_id, leg.side, leg.mode === 'cut' ? 'c' : 'r', formula, E.custom.filter(c => used.has(c.code)).map(c => c.code + JSON.stringify(c.def)).join(''), S.settings.payout, d, last].join('|');
-  if (GRC.m[k]) return GRC.m[k];
+  return [leg.lottery_id, leg.side, leg.mode === 'cut' ? 'c' : 'r', [...used].sort().join(','), E.custom.filter(c => used.has(c.code)).map(c => c.code + JSON.stringify(c.def)).join(''), S.settings.payout, d, last].join('|');
+}
+function gradeCached(leg, formula, d) {
+  GRC ||= (() => { const c = store.get('tn_grades', {}); return c.v === 1 ? c : { v: 1, m: {} }; })();
+  return GRC.m[gradeKey(leg, formula, d)] || null;
+}
+function gradeOf(leg, formula, d) {   // null = ยังโหลดผลไม่ครบปี
+  const c = gradeCached(leg, formula, d), k = gradeKey(leg, formula, d); if (c) return c;
   if (!(S.fullLoaded || (S.loadedFrom && addDays(d, -GR_BACK) >= S.loadedFrom))) return null;
   const W = grWin(d), bt = backtestLeg({ ...leg, trade: false }, formula, W[2][0], W[2][1], true), cut = leg.mode === 'cut', pay = +S.settings.payout;
   const w = W.map(([a, z]) => { const x = bt.filter(y => y.d >= a && y.d <= z), n = x.length; if (!n) return { n, h: 0, be: 0, s: 0 };
@@ -1050,8 +1055,23 @@ function gradeOf(leg, formula, d) {   // null = ยังโหลดผลไ�
   const g = { g: w.every((x, i) => x.n >= GR_MIN[i]) ? gradeRule(w.map(x => x.s)) : '-', w };
   GRC.m[k] = g; GRC.dirty = true; return g;
 }
-function saveGrades(d) { if (!GRC?.dirty) return; delete GRC.dirty; const keep = Object.entries(GRC.m).filter(([k]) => k.split('|').slice(-2)[0] >= addDays(d, -2)); GRC.m = Object.fromEntries(keep.slice(-600)); store.set('tn_grades', GRC); }
+function saveGrades(d) { if (!GRC?.dirty) return; delete GRC.dirty; const keep = Object.entries(GRC.m).filter(([k]) => k.split('|').slice(-2)[0] >= addDays(d, -2)); GRC.m = Object.fromEntries(keep.slice(-1500)); store.set('tn_grades', GRC); }
 const grChip = (g) => !g ? '' : `<span class="gr g${g.g === '-' ? 'N' : g.g}" title="เกรดสูตร">${g.g === '-' ? '–' : g.g}</span>`;
+// เกรดของสูตรใดก็ได้ในทุกหน้า: มีในแคชแสดงเลย ไม่มีก็วางช่องไว้แล้วคิดให้เบื้องหลัง
+const gTag = (leg, f, d = todayBKK()) => { if (S.share || !leg || !f) return ''; const c = gradeCached(leg, f, d); if (c) return grChip(c);
+  clearTimeout(gTag.q); gTag.q = setTimeout(fillGrades, 60); return `<span class="gr gN grw" data-gl="${baseId(leg)}" data-gm="${leg.mode === 'cut' ? 'cut' : ''}" data-gf="${esc(f)}" data-gd="${d}">…</span>`; };
+async function fillGrades() {
+  if (fillGrades.on) return; fillGrades.on = true;
+  try {
+    for (let n = 0; n < 60; n++) {
+      const q = $$('.grw').slice(0, 15); if (!q.length) break;
+      await ensureFrom(q.reduce((a, el) => { const x = addDays(el.dataset.gd, -GR_BACK); return x < a ? x : a; }, '9999'));
+      for (const el of q) { el.classList.remove('grw'); const l = S.legs.find(x => x.id === +el.dataset.gl), g = l && gradeOf(el.dataset.gm ? cutLeg(l) : l, el.dataset.gf, el.dataset.gd); if (g) el.outerHTML = grChip(g); else el.remove(); }
+      await new Promise(r => setTimeout(r, 0));
+    }
+    saveGrades(todayBKK());
+  } catch (e) { console.warn('grades', e); $$('.grw').forEach(el => el.remove()); } finally { fillGrades.on = false; if ($('.grw')) setTimeout(fillGrades, 60); }
+}
 const grLine = (g) => !g ? '' : `<div class="small" style="margin-bottom:8px">${grChip(g)}${g.g === '-' ? '<span class="muted">ผลย้อนหลังยังไม่พอให้เกรด</span>' : g.w.map((x, i) => `<span style="white-space:nowrap"><b>${GR_NAME[i]}<span class="${x.s ? 'pos' : 'neg'}">${grSign(x.s)}</span></b> ถูก ${x.h.toFixed(0)}% <span class="muted">(คุ้มทุน ${x.be.toFixed(0)}%)</span></span>`).join(' · ')}</div>`;
 function grSummary(list) {
   const G = list.filter(x => x.e.gr), n = {}; for (const x of G) n[x.e.gr.g] = (n[x.e.gr.g] || 0) + 1;
@@ -1098,7 +1118,7 @@ function legCard(leg, e) {
   return `<div class="leg ${leg.trade ? '' : 'off'} ${S.open.has(leg.id) ? 'open' : ''}" data-id="${leg.id}" data-time="${esc(lot.draw_time || '')}" style="border-left:6px solid ${mktColor(leg, STRIPES)};background:${mktColor(leg, ROW_COLORS.map(c => lighten(c, 0.55)))}">
     <div class="hd">
       <div class="tm">${tm(lot)}</div>
-      <div><div class="nm">${grChip(e.gr)}${esc(lot.name)}<span class="sd">${leg.side}</span>${leg.trade && !S.share && S.legs.some(l => l.trade && (l.slip || 1) !== (leg.slip || 1)) ? `<span class="sd" style="background:#e9e2f7;color:#5b3a99">${esc(slipName(e.bet?.slip || leg.slip || 1))}</span>` : ''}${e.bet ? `<span class="sd" style="background:#e6f4ea;color:#1e6b34">✓ ซื้อแล้ว</span>` : ''}</div>
+      <div><div class="nm">${e.gr ? grChip(e.gr) : gTag(leg, e.formula, S.date)}${esc(lot.name)}<span class="sd">${leg.side}</span>${leg.trade && !S.share && S.legs.some(l => l.trade && (l.slip || 1) !== (leg.slip || 1)) ? `<span class="sd" style="background:#e9e2f7;color:#5b3a99">${esc(slipName(e.bet?.slip || leg.slip || 1))}</span>` : ''}${e.bet ? `<span class="sd" style="background:#e6f4ea;color:#1e6b34">✓ ซื้อแล้ว</span>` : ''}</div>
         ${leg.trade && !S.share && S.moveMode ? `<div class="row" style="margin:4px 0 2px;gap:6px"><span class="small muted">ย้ายไป</span>${slipSeg(leg)}</div>` : ''}
         <div class="sub">${e.missing ? `<span class="warn">⚠ ยังไม่ลงผล ${thDate(e.missing, { day: 'numeric', month: 'short' })} — ยังไม่แสดง Cut</span>` : e.mode === 'cut' ? (e.skip ? `<span class="warn">ตัวตัด ${e.n} ตัว ${e.n ? 'เกิน ' + CUT_MAX : ''} — ไม่เล่นวันนี้</span> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}` : `<b style="color:#6d3fae">✂ ซื้อตัวตัด ${e.n} ตัว</b> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`) : `ตัด ${e.n}${exN ? ` <span style="color:#d93025">(${exTx})</span>` : ''} · ซื้อ <b class="${over ? 'warn' : ''}">${e.buy}</b> ตัว${over ? ' ⚠' : ''} · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`}
           ${e.streak >= +S.settings.streak_alert && +S.settings.streak_alert > 0 ? `<span class="chip" style="background:#fdecea;color:#b3261e">ผิดติด ${e.streak}</span>` : ''}${backupChip(leg)}</div></div>
@@ -1601,10 +1621,10 @@ async function viewOptimize() {
         <div class="tbl" style="max-height:none;margin-top:6px"><table>
           <thead><tr><th style="text-align:left">สูตร</th><th>A</th><th>AA</th><th>AAA</th><th>ถูก% AAA</th><th>ซื้อเฉลี่ย</th><th>ผิดติด</th><th></th></tr></thead>
           <tbody>
-            <tr style="background:#f6f3ec"><td style="text-align:left"><span class="small muted">จริง</span> <b style="font-family:var(--mono)">${esc(x.leg.formula) || '—'}</b></td>
+            <tr style="background:#f6f3ec"><td style="text-align:left"><span class="small muted">จริง เกรด</span> ${gTag(x.leg, x.leg.formula)}<b style="font-family:var(--mono)">${esc(x.leg.formula) || '—'}</b></td>
               ${cur ? WORD.map(k => `<td>${b(cur.p[k])}</td>`).join('') + `<td class="mono">${(cur.rate[2] * 100).toFixed(0)}</td><td class="mono">${cur.avgBuy.toFixed(0)}</td><td class="mono">${cur.maxL}</td>` : '<td colspan="6" class="muted small">ยังไม่มีสูตร</td>'}<td></td></tr>
             ${cands.map(c => { const tri = isTrial(x.leg, c.formula), real = sameF(c.formula, x.leg.formula); return `<tr>
-              <td style="text-align:left">${c.tags.map(tagChip).join(' ')} <b style="font-family:var(--mono)">${esc(c.formula)}</b></td>
+              <td style="text-align:left">${c.tags.map(tagChip).join(' ')} <span class="small muted">เกรด</span> ${gTag(x.leg, c.formula)}<b style="font-family:var(--mono)">${esc(c.formula)}</b></td>
               ${WORD.map(k => `<td style="${c.tags.some(t => ['AAA', 'AA', 'A'][k] === t) ? 'background:#eef8f1' : ''}">${b(c.p[k])}</td>`).join('')}
               <td class="mono">${(c.rate[2] * 100).toFixed(0)}</td><td class="mono">${c.avgBuy.toFixed(0)}${CUTM ? `<span class="muted small"> (≤${c.maxN})</span>` : ''}</td><td class="mono">${c.maxL}</td>
               <td style="white-space:nowrap">${real ? '<span class="muted small">ใช้อยู่</span>' : tri ? '<span class="small" style="color:#1e6b34">✓ เป็นสำรองอยู่</span>' : `<button class="btn sm pri" data-trial="${esc(c.formula)}" data-tag="${c.tags[0]}">ตั้งสำรอง</button>`}
@@ -1692,10 +1712,10 @@ async function viewTrials() {
       <thead><tr><th style="text-align:left">ขา</th><th style="text-align:left">สำรอง</th><th>เริ่ม</th><th>งวด</th><th>สำรอง</th><th style="text-align:left">สูตรจริง</th><th>จริง</th><th>ส่วนต่าง</th><th></th></tr></thead>
       <tbody>${rows.map(r => `<tr style="${r.b.n >= MIN_BK && r.diff > 0 ? 'background:#f1faf4' : ''}">
         <td style="text-align:left"><span class="muted" style="font-family:var(--mono);font-size:11.5px">${tm(r.lot)}</span> ${esc(r.lot.name)} <b>${r.leg.side}</b>${r.t.mode === 'cut' ? ' <span class="chip" style="background:#e9e2f7;color:#5b3a99">✂</span>' : ''}</td>
-        <td style="text-align:left"><b style="font-family:var(--mono)">${esc(r.t.formula)}</b></td>
+        <td style="text-align:left">${gTag(r.leg, r.t.formula)}<b style="font-family:var(--mono)">${esc(r.t.formula)}</b></td>
         <td class="small">${thDate(r.t.started, { day: 'numeric', month: 'short' })}</td>
         <td class="mono ${r.b.n < MIN_BK ? 'muted' : ''}">${r.b.n}</td><td>${bb(r.b.u)}</td>
-        <td style="text-align:left;font-family:var(--mono);font-size:12.5px">${esc(r.leg.formula) || '—'}</td><td>${bb(r.r.u)}</td><td>${bb(r.diff)}</td>
+        <td style="text-align:left;font-family:var(--mono);font-size:12.5px">${gTag(r.leg, r.leg.formula)}${esc(r.leg.formula) || '—'}</td><td>${bb(r.r.u)}</td><td>${bb(r.diff)}</td>
         <td style="white-space:nowrap"><button class="btn sm ${r.b.n >= MIN_BK && r.diff > 0 ? 'pri' : ''}" data-bkswap="${r.t.id}">⇄ สลับ</button> <button class="btn sm ghost" data-bkdel="${r.t.id}">ลบ</button></td></tr>`).join('')}
       </tbody></table></div>` : `<div class="card muted">ยังไม่มีสูตรสำรอง — ตั้งได้ที่การ์ดหน้าเทรดวันนี้ หรือ แนะนำสูตร → ตั้งสำรอง</div>`}`;
   bindStatsNav();
@@ -1790,7 +1810,7 @@ function importPreview(r) {
     ${r.unknown.length ? `<div class="warn" style="font-size:12px">⚠ ข้าม ${r.unknown.length} ขาที่ไม่รู้จักชื่อ: ${esc(r.unknown.slice(0, 8).join(', '))}</div>` : ''}
     ${r.bad ? `<div class="warn" style="font-size:12px">⚠ มีขาที่ใส่สูตรซ้ำต่างกัน ${r.bad} ครั้ง ใช้บรรทัดหลังสุด</div>` : ''}
     ${miss.length ? `<div class="neg" style="font-size:12px">ใช้สูตรเพิ่มเอง ${miss.join(', ')} แต่ข้อมูลไม่มีนิยาม และบัญชีนี้ก็ไม่มี ต้องเพิ่มสูตรนี้ในหน้าตั้งค่าก่อน</div>` : noDef.length ? `<div class="warn" style="font-size:12px">⚠ สูตรเพิ่มเอง ${noDef.join(', ')} จะใช้นิยามของบัญชีคุณ</div>` : ''}
-    <details style="margin-top:4px"><summary class="small" style="cursor:pointer">ดูสูตรทั้งหมด</summary><div style="font-size:12px;max-height:35vh;overflow:auto">${r.legs.map(l => `<div style="padding:2px 0">${esc(lotOf(l.lottery_id).name)} <b>${l.side}</b> <span style="font-family:var(--mono)">${esc(l.formula)}</span></div>`).join('')}</div></details>
+    <details style="margin-top:4px"><summary class="small" style="cursor:pointer">ดูสูตรทั้งหมด</summary><div style="font-size:12px;max-height:35vh;overflow:auto">${r.legs.map(l => `<div style="padding:2px 0">${esc(lotOf(l.lottery_id).name)} <b>${l.side}</b> ${[...E.parseFormula(l.formula)].some(k => !E.BASE.includes(k) && !(S.formulas || []).some(f => f.code === k)) ? '' : gTag(S.legs.find(x => x.lottery_id === l.lottery_id && x.side === l.side), l.formula)}<span style="font-family:var(--mono)">${esc(l.formula)}</span></div>`).join('')}</div></details>
     ${r.block ? '' : `<div class="row" style="margin-top:8px;gap:6px"><input type="text" id="imn" maxlength="40" placeholder="ตั้งชื่อชุด" value="${esc(r.name)}" style="flex:1;min-width:130px"><select id="ims">${[1, 2, 3].map(i => `<option value="${i}">ใส่ใน ${esc(slipName(i))}</option>`).join('')}</select></div>
     <div class="row" style="margin-top:8px;gap:6px"><button class="btn pri" id="imsave">บันทึกเป็นชุด</button><button class="btn" id="imuse">บันทึกและใช้เลย</button></div>`}</div>`;
 }
@@ -1832,7 +1852,7 @@ async function viewSets() {
     }
     return [...c.L].sort((p, q) => (p.lot.draw_time || '99').localeCompare(q.lot.draw_time || '99')).map(x => `<div style="padding:6px 0;border-top:1px dashed var(--line)">
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><span style="font-size:13px"><span class="muted" style="font-family:var(--mono);font-size:11.5px">${tm(x.lot)}</span> ${esc(x.lot.name)} <b>${x.leg.side}</b></span><span style="white-space:nowrap">${x.f.plays ? b(x.f.unit) : `<span style="${sm}">รอผล</span>`}</span></div>
-      <div style="${sm};font-family:var(--mono);overflow-wrap:anywhere">${esc(x.it.formula)}${sameF(x.it.formula, x.leg.formula) ? '' : ` <span class="warn">≠ ตอนนี้ ${esc(x.leg.formula || '—')}</span>`}</div>
+      <div style="${sm};font-family:var(--mono);overflow-wrap:anywhere">${gTag(x.leg, x.it.formula)}${esc(x.it.formula)}${sameF(x.it.formula, x.leg.formula) ? '' : ` <span class="warn">≠ ตอนนี้ ${gTag(x.leg, x.leg.formula)}${esc(x.leg.formula || '—')}</span>`}</div>
       <div style="${sm}">ย้อนหลัง 30 วัน ${b(x.p30.unit)} · 90 วัน ${b(x.p90.unit)}</div></div>`).join('');
   };
   $('#app').innerHTML = `
@@ -2054,7 +2074,7 @@ async function viewLegDays() {
             <th class="mono ${cls(grand)}">${fmt(uv(grand))}</th><th></th></tr>
         </thead>
         <tbody>${rows.map(r => `<tr>
-          <td style="position:sticky;left:0;background:var(--card);z-index:1;white-space:nowrap;font-size:13.5px"><span class="muted" style="font-family:var(--mono);font-size:11.5px">${tm(r.lot)}</span> ${esc(r.lot.name)} <b>${r.leg.side}</b></td>
+          <td style="position:sticky;left:0;background:var(--card);z-index:1;white-space:nowrap;font-size:13.5px"><span class="muted" style="font-family:var(--mono);font-size:11.5px">${tm(r.lot)}</span> ${gTag(r.leg, r.leg.formula)}${esc(r.lot.name)} <b>${r.leg.side}</b></td>
           ${r.m.slice(1).map(v => `<td style="${cell};${heat(v, strong)}">${v == null ? '' : Math.round(uv(v))}</td>`).join('')}
           <td class="mono ${cls(r.tot)}" style="font-weight:700">${fmt(uv(r.tot))}</td>
           <td class="mono muted">${r.n ? Math.round(r.w / r.n * 100) + '%' : ''}</td></tr>`).join('')}
@@ -2185,7 +2205,7 @@ async function viewSummary() {
       <h3 style="margin:4px 4px 8px">รายขา (${rows.length})</h3>
       <div class="tbl"><table>
         <thead><tr>${th('name', 'ขา')}${th('profit', 'เทรดจริง')}${th('rate', 'ถูก%')}${th('cur', CN)}${th('crate', 'ถูก%')}${th('diff', 'ต่าง')}${th('plays', 'งวด')}${th('maxL', 'ผิดติดสูงสุด')}${th('curL', 'ผิดติดล่าสุด')}</tr></thead>
-        <tbody>${rows.map(r => `<tr><td><span class="muted" style="font-family:var(--mono);font-size:12px">${tm(r.lot)}</span> ${esc(r.lot.name)} <b>${r.leg.side}</b>${r.leg.trade ? ' ●' : ''}</td>
+        <tbody>${rows.map(r => `<tr><td><span class="muted" style="font-family:var(--mono);font-size:12px">${tm(r.lot)}</span> ${gTag(r.leg, r.leg.formula)}${esc(r.lot.name)} <b>${r.leg.side}</b>${r.leg.trade ? ' ●' : ''}</td>
           <td>${m(r.s.profit)}</td><td class="mono">${(r.s.rate * 100).toFixed(0)}</td><td>${m(r.c.profit)}</td><td class="mono">${(r.c.rate * 100).toFixed(0)}</td>
           <td class="mono muted">${fmt(r.c.profit - r.s.profit)}</td><td class="mono">${r.s.plays}</td>
           <td class="mono">${r.s.maxL}</td><td class="mono ${r.s.curL >= 2 ? 'neg' : ''}">${r.s.curL}</td></tr>`).join('')}</tbody>
@@ -2246,7 +2266,7 @@ function suggestBox(leg) {
   return `<div style="margin-top:8px;background:#f6f3ec;border-radius:10px;padding:8px 10px">
     <div class="hint" style="margin:0 0 6px">กำไร (บาท) ช่วง A / AA / AAA — สูตรปัจจุบัน: ${o.cur ? WORD.map(k => b(o.cur.p[k])).join(' / ') : '—'}</div>
     ${TAGS.map(([t], i) => { const c = o.pick[t]; if (!c) return ''; return `<div class="row" style="justify-content:space-between;padding:3px 0;border-top:${i ? '1px dashed var(--line)' : '0'}">
-      <span>${tagChip(t)} <b style="font-family:var(--mono)">${esc(c.formula)}</b> <span class="small">${WORD.map(k => b(c.p[k])).join(' / ')} · ซื้อ ~${c.avgBuy.toFixed(0)}</span></span>
+      <span>${tagChip(t)} <span class="small muted">เกรด</span> ${gTag(leg, c.formula)}<b style="font-family:var(--mono)">${esc(c.formula)}</b> <span class="small">${WORD.map(k => b(c.p[k])).join(' / ')} · ซื้อ ~${c.avgBuy.toFixed(0)}</span></span>
       <span class="row" style="gap:4px">${tri(c.formula) ? '<span class="small" style="color:#1e6b34">✓ สำรอง</span>' : `<button class="btn sm" data-sgtrial="${esc(c.formula)}" data-tag="${t}">ตั้งสำรอง</button>`}<button class="btn sm" data-pick="${esc(c.formula)}">เลือก</button></span></div>`; }).join('')}</div>`;
 }
 async function viewSetup() {
@@ -2583,7 +2603,7 @@ function legEditor(leg, from90) {
   const spanTxt = (t, k) => `<span style="white-space:nowrap">${t} วัน: ${pv(cur[k])}${f !== leg.formula ? ` → ${pv(now[k])}` : ''}</span>`;
   return `<div class="legedit" data-leg="${leg.id}">
     <div class="row" style="justify-content:space-between">
-      <div><span class="muted" style="font-family:var(--mono);font-size:13px">${tm(lot)}</span> <b>${esc(lot.name)}</b> <span class="chip">${leg.side}</span></div>
+      <div><span class="muted" style="font-family:var(--mono);font-size:13px">${tm(lot)}</span> ${gTag(leg, leg.formula)}${f !== leg.formula ? `<span class="small muted">→ </span>${gTag(leg, f)}` : ''}<b>${esc(lot.name)}</b> <span class="chip">${leg.side}</span></div>
       <div class="row"><button class="btn sm ghost" data-suggest>แนะนำสูตร</button>
         <div class="seg" data-slipseg>${[[0, 'ไม่เทรด'], [1, esc(slipName(1))], [2, esc(slipName(2))], [3, esc(slipName(3))]].map(([v, t]) => `<button data-slip="${v}" class="${(leg.trade ? (leg.slip || 1) : 0) === v ? 'on' : ''}" style="padding:4px 9px;font-size:13px">${t}</button>`).join('')}</div></div>
     </div>

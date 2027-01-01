@@ -1,5 +1,5 @@
 // แคชไฟล์แอปไว้ให้เปิดเร็ว ข้อมูลหวยดึงจาก Supabase ทุกครั้ง
-const CACHE = 'trade-new-v38';
+const CACHE = 'trade-new-v39';
 const FILES = ['./', './index.html', './engine.js', './top3.js', './config.js', './manifest.json', './icon.svg', './icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'tn-share').map(k => caches.delete(k)))).then(() => self.clients.claim())));
