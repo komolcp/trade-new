@@ -75,6 +75,10 @@ h3{font-size:15.5px;margin:2px 0 8px}
 .grid .b{background:var(--green-bg);color:var(--green);font-weight:700}
 .grid .c{background:#ece8df;color:#a8a49b;text-decoration:line-through}
 .grid .x{background:#fbe1df;color:#e08f88;text-decoration:line-through;font-weight:700}
+.grid .x.ct{background:#e9e2f7;color:#8d6fc4}
+.leg .cutln s.ct{color:#6d3fae}
+#actbar{position:sticky;top:calc(env(safe-area-inset-top) + 40px);z-index:19;background:#6d3fae;color:#fff;padding:7px 14px;display:flex;align-items:center;gap:10px;font-size:14px}
+#actbar[hidden]{display:none} #actbar .btn{margin-left:auto;white-space:nowrap;color:#4a2a80;background:#fff}
 .grid.editing span{cursor:pointer;user-select:none}
 .grid.editing span:active{transform:scale(.92)}
 .grid .r{outline:2.5px solid var(--ink);outline-offset:-2px}
@@ -133,6 +137,7 @@ svg text{font-family:Sarabun,sans-serif}
   <span class="sp"></span>
   <span class="sync" id="sync"></span>
 </header>
+<div id="actbar" hidden></div>
 <main id="app"><div class="center muted">กำลังโหลด…</div></main>
 <nav class="tabs" id="tabs" hidden>
   <a href="#today" data-v="today"><span class="ic">◎</span>เทรดวันนี้</a>
@@ -188,7 +193,9 @@ const S = {
   fullLoaded: false,
   date: todayBKK(),
   onlyTrade: store.get('tn_onlyTrade', true),
-  extra: new Map(),      // "legId|date" → Set ของเลขที่ตัดเพิ่มเอง
+  extra: new Map(),      // "legId|date" → Set ของเลขที่ตัดเพิ่ม (ของตัวเอง + ตัวตัดกลาง)
+  own: new Map(), central: new Map(),   // แยกที่มา: ตัดเอง / ตัวตัดกลางจากผู้ดูแล
+  act: null,             // ผู้ดูแลกำลังใช้งานแทนผู้ใช้คนนี้ {id, name, email}
   cutEdit: null,         // id ขาที่กำลังตัดเลขเพิ่ม
   todayView: store.get('tn_todayView', 'cards'),
   filter: store.get('tn_filter', store.get('tn_onlyTrade', true) ? 'trade' : 'all'),
@@ -267,8 +274,20 @@ async function loadProfile() {
   S.isAdmin = !!(data && data.approved && data.role === 'admin');
   return data;
 }
+// ----- ผู้ดูแลใช้งานแทนผู้ใช้: ทุกหน้าอ่าน/บันทึกข้อมูลของผู้ใช้คนนั้น จนกว่าจะกดกลับ -----
+const actStore = (v) => { try { if (v === undefined) return sessionStorage.getItem('tn_act'); v ? sessionStorage.setItem('tn_act', v) : sessionStorage.removeItem('tn_act'); } catch {} return null; };
+async function startAct() {
+  const id = actStore(); if (!id || !S.isAdmin || id === S.user.id) return;
+  const { data } = await sb.from('profiles').select('*').eq('user_id', id).maybeSingle();
+  if (!data || !data.approved) { actStore(null); return; }
+  S.act = { id, name: data.display_name || data.email, email: data.email };
+  S.user = { id, email: data.email }; S.isAdmin = false;      // เห็นหน้าจอแบบเดียวกับผู้ใช้
+  if (S.filter === 'cut') S.filter = 'trade';
+  const b = $('#actbar'); b.hidden = false; b.innerHTML = `<span>กำลังใช้งานแทน <b>${esc(S.act.name)}</b></span><button class="btn sm" id="actout">กลับบัญชีฉัน</button>`;
+  $('#actout').onclick = () => { actStore(null); location.hash = '#setup'; location.reload(); };
+}
 async function reloadLegs() {
-  const { error: e1 } = await sb.rpc('ensure_my_legs');
+  const { error: e1 } = S.act ? await sb.rpc('ensure_user_legs', { p_user: S.act.id }) : await sb.rpc('ensure_my_legs');
   if (e1) throw e1;
   const g = await sb.from('legs').select('*').eq('user_id', S.user.id);
   if (g.error) throw g.error;
@@ -334,6 +353,30 @@ function histLegs(scope, legs) {
   const have = new Set(legs.map(l => l.id)), md = scope === 'cut' ? 'cut' : 'rest', ids = new Set([...S.bets.values()].filter(b => b.mode === md && (!n || b.slip === n)).map(b => b.leg_id));
   return [...legs.map(l => n ? { ...l, betSlip: n } : l), ...S.legs.filter(l => ids.has(l.id) && !have.has(l.id)).map(l => ({ ...(md === 'cut' ? cutLeg(l) : l), betSlip: n || undefined, onlyBets: true }))];
 }
+// เลขที่ตัดเพิ่ม = ของตัวเอง + ตัวตัดกลางที่ผู้ดูแลตั้ง (ปิดรับได้ในตั้งค่า)
+const useCentral = () => S.settings.use_central !== false;
+function mergeExtra(k) { const o = S.own.get(k), c = useCentral() ? S.central.get(k) : null; o || c ? S.extra.set(k, new Set([...(o || []), ...(c || [])])) : S.extra.delete(k); }
+const centralRows = (from) => fetchRows(() => sb.from('central_cuts').select('lottery_id,side,draw_date,nums,updated_at').gte('draw_date', from).order('draw_date').order('lottery_id').order('side'));
+const sigOf = (c, n) => JSON.stringify([c.map(r => [r.lottery_id, r.side, r.draw_date, r.nums]), n.map(r => r.id)]);
+async function loadExtras(from) {
+  const ex = await fetchRows(() => sb.from('extra_cuts').select('leg_id,draw_date,nums').eq('user_id', S.user.id).gte('draw_date', from).order('draw_date').order('leg_id'));
+  const ce = await centralRows(from), keys = new Set();
+  const fill = (m, rows, key) => { for (const k of [...m.keys()]) if (k.slice(-10) >= from) { m.delete(k); keys.add(k); } for (const r of rows) { const k = key(r); if (k && r.nums?.length) { m.set(k, new Set(r.nums)); keys.add(k); } } };
+  if (!ex.error) fill(S.own, ex.data, r => r.leg_id + '|' + r.draw_date);
+  S.centralErr = ce.error ? errMsg(ce.error) : null;
+  if (!ce.error) { const L = new Map(S.legs.map(l => [l.lottery_id + l.side, l.id])); fill(S.central, ce.data, r => L.has(r.lottery_id + r.side) ? L.get(r.lottery_id + r.side) + '|' + r.draw_date : null); S.ceRows = ce.data.filter(r => r.draw_date >= addDays(todayBKK(), -1)); }
+  for (const k of keys) mergeExtra(k);
+}
+async function loadNotices() { const q = await sb.from('user_notices').select('*').eq('user_id', S.user.id).order('id'); S.notices = q.error ? [] : q.data; }
+const noticeCard = () => !S.notices?.length || S.share ? '' : `<div class="card" style="background:#f3eefb;border-color:#cdbdea;padding:9px 12px">${S.notices.slice(-3).map(n => `<div class="small">${esc(n.body)} <span class="muted">· ${thDate(new Date(Date.parse(n.created_at) + 7 * 3600e3).toISOString().slice(0, 10), { day: 'numeric', month: 'short' })}</span></div>`).join('')}<div class="row" style="margin-top:6px"><button class="btn sm" id="ntok">รับทราบ</button></div></div>`;
+// เปิดแอปค้างไว้ก็ได้ตัวตัดกลางและโพยใหม่ภายใน 1 นาที
+async function pollShared() {
+  if (S.share || !S.user || !S.sets || document.visibilityState !== 'visible' || (S.isAdmin && !S.act)) return;
+  const [c, n] = await Promise.all([centralRows(addDays(todayBKK(), -1)), sb.from('user_notices').select('id').eq('user_id', S.user.id).order('id')]);
+  if (c.error || n.error || sigOf(c.data, n.data) === sigOf(S.ceRows || [], S.notices || [])) return;
+  LAST_SYNC = 0; refreshShared();
+}
+setInterval(() => pollShared().catch(() => {}), 60e3);
 async function loadBase() {
   setSync('กำลังโหลด…');
   await reloadLegs();
@@ -345,8 +388,7 @@ async function loadBase() {
   for (const r of [l, st, uf]) if (r.error) throw r.error;
   S.lots = l.data; if (st.data) S.settings = st.data;
   S.formulas = uf.data; E.setCustom(uf.data);
-  const ex = await fetchRows(() => sb.from('extra_cuts').select('leg_id,draw_date,nums').eq('user_id', S.user.id).gte('draw_date', addDays(todayBKK(), -400)).order('draw_date').order('leg_id'));
-  S.extra = new Map(); if (!ex.error) for (const r of ex.data) if (r.nums?.length) S.extra.set(r.leg_id + '|' + r.draw_date, new Set(r.nums));
+  await loadExtras(addDays(todayBKK(), -400)); await loadNotices();
   S.bets = new Map(); S.betDays = new Set(); await loadBets(addDays(todayBKK(), -400));
   S.trials = []; await loadTrials(); await loadSets(); LAST_SYNC = Date.now();
   const from = addDays(todayBKK(), -60);
@@ -515,7 +557,7 @@ async function viewToday() {
   const fbtn = (v, t) => `<button data-f="${v}" class="${String(S.filter) === String(v) ? 'on' : ''}">${t}</button>`;
   const slipsUsed = [1, 2, 3].filter(n => S.legs.some(l => l.trade && (l.slip || 1) === n));
   $('#app').innerHTML = `
-    ${S.share ? `<div class="card" style="background:#fff8e6;border-color:#f0d58c"><b>โพยที่แชร์: ${esc(S.share.name)}</b>${S.share.owner ? ` <span class="muted small">โดย ${esc(S.share.owner)}</span>` : ''}<div class="hint" style="margin:4px 0 0">ดูอย่างเดียว · อัปเดตตามสูตรและผลล่าสุดของเจ้าของโพย</div>${importBox()}</div>` : ''}
+    ${S.share ? `<div class="card" style="background:#fff8e6;border-color:#f0d58c"><b>โพยที่แชร์: ${esc(S.share.name)}</b>${S.share.owner ? ` <span class="muted small">โดย ${esc(S.share.owner)}</span>` : ''}<div class="hint" style="margin:4px 0 0">ดูอย่างเดียว · อัปเดตตามสูตรและผลล่าสุดของเจ้าของโพย</div>${importBox()}</div>` : ''}${noticeCard()}
     <div class="card">
       <div class="row" style="justify-content:space-between">
         <div class="row">
@@ -584,6 +626,8 @@ async function viewToday() {
   $$('[data-num]').forEach(c => c.onclick = (e) => { e.stopPropagation(); toggleExtra(+c.dataset.leg, d, [c.dataset.num]); });
   $$('[data-exadd]').forEach(b => b.onclick = (e) => { e.stopPropagation(); const id = +b.dataset.exadd, v = $('#exin-' + id).value; const nums = (v.match(/\d{1,2}/g) || []).map(x => E.pad(+x)); if (nums.length) toggleExtra(id, d, nums, true); });
   $$('[data-exclear]').forEach(b => b.onclick = (e) => { e.stopPropagation(); setExtra(+b.dataset.exclear, d, new Set()); });
+  $$('[data-central]').forEach(b => b.onchange = () => { const id = +b.dataset.central; store.set('tn_central', b.checked); setCentral(id, d, b.checked ? new Set(S.own.get(id + '|' + d) || []) : new Set()); });
+  if ($('#ntok')) $('#ntok').onclick = async () => { const ids = S.notices.map(n => n.id); S.notices = []; viewToday(); const { error } = await sb.from('user_notices').delete().in('id', ids); if (error) toast(errMsg(error), 4000); };
   const mm = $('#movemode'); if (mm) mm.onclick = () => { S.moveMode = !S.moveMode; if (S.moveMode) toast('แตะ 1 / 2 / 3 เพื่อย้ายโพย แล้วกด ✓ เสร็จ', 2600); viewToday(); };
   $$('[data-move]').forEach(b => b.onclick = (e) => { e.stopPropagation(); moveSlip(+b.dataset.move, +b.dataset.to); });
   bindBackup(() => { const y = scrollY; viewToday().then(() => scrollTo(0, y)); });
@@ -670,14 +714,30 @@ function buyList(e) { if (e.mode === 'cut') return e.skip ? [] : [...e.cut].sort
 const slipSeg = (leg) => !S.moveMode ? `<span class="chip" style="background:#e9e2f7;color:#5b3a99">${esc(slipName(leg.slip || 1))}</span>` : `<div class="seg" style="font-size:13px;outline:2px solid #e0a800;border-radius:10px">${[1, 2, 3].map(n => `<button data-move="${leg.id}" data-to="${n}" class="${(leg.slip || 1) === n ? 'on' : ''}" title="${esc(slipName(n))}" style="padding:4px 9px">${n}</button>`).join('')}</div>`;
 // ----- เลขที่ตัดเพิ่มเองรายวัน -----
 function toggleExtra(legId, d, nums, addOnly = false) {
-  const cur = new Set(S.extra.get(legId + '|' + d) || []);
+  const key = legId + '|' + d, ce = useCentral() ? S.central.get(key) : null;
+  // ผู้ดูแลแก้ได้ทั้งหมด · ผู้ใช้เอาตัวตัดกลางออกไม่ได้ (ปิดรับได้ในตั้งค่า)
+  if (!S.isAdmin && ce && !addOnly && nums.some(k => ce.has(k))) { toast('เลขนี้เป็นตัวตัดกลางจากผู้ดูแล'); nums = nums.filter(k => !ce.has(k)); if (!nums.length) return; }
+  const cur = new Set((S.isAdmin ? S.extra : S.own).get(key) || []);
   for (const k of nums) { if (cur.has(k) && !addOnly) cur.delete(k); else cur.add(k); }
   setExtra(legId, d, cur);
 }
+// ขา/วันนี้ส่งเป็นตัวตัดกลางไหม: มีอยู่แล้ว = ใช่ · ยังไม่มีเลข = ตามที่ตั้งไว้ล่าสุด
+const centralClosed = (legId, d) => !!resultOn(S.legs.find(l => l.id === legId).lottery_id, d);   // ผลออกแล้ว ไม่แก้ย้อนหลังให้กระทบทุกคน
+const isCentral = (legId, d) => S.central.has(legId + '|' + d) || (store.get('tn_central', true) && !S.own.has(legId + '|' + d));
+async function setCentral(legId, d, set) {
+  const key = legId + '|' + d, leg = S.legs.find(l => l.id === legId);
+  if (set.size ? false : !S.central.has(key)) return;
+  const q = set.size ? sb.from('central_cuts').upsert({ lottery_id: leg.lottery_id, side: leg.side, draw_date: d, nums: [...set].sort(), updated_at: new Date().toISOString() })
+    : sb.from('central_cuts').delete().eq('lottery_id', leg.lottery_id).eq('side', leg.side).eq('draw_date', d);
+  const was = S.central.get(key); set.size ? S.central.set(key, new Set(set)) : S.central.delete(key); mergeExtra(key); viewToday();
+  const { error } = await q;
+  if (error) { was ? S.central.set(key, was) : S.central.delete(key); mergeExtra(key); viewToday(); toast('ส่งตัวตัดกลางไม่สำเร็จ: ' + (S.centralErr ? 'ต้องรันไฟล์ SQL "ผู้ดูแลส่งโพย" ก่อน' : errMsg(error)), 5000); }
+}
 async function setExtra(legId, d, set) {
-  const key = legId + '|' + d;
-  set.size ? S.extra.set(key, set) : S.extra.delete(key);
-  viewToday();
+  const key = legId + '|' + d, ce = S.isAdmin && isCentral(legId, d) && !centralClosed(legId, d);
+  set.size ? S.own.set(key, set) : S.own.delete(key);
+  if (ce && !S.centralErr) setCentral(legId, d, set);
+  mergeExtra(key); viewToday();
   const q = set.size
     ? sb.from('extra_cuts').upsert({ user_id: S.user.id, leg_id: legId, draw_date: d, nums: [...set].sort(), updated_at: new Date().toISOString() })
     : sb.from('extra_cuts').delete().eq('user_id', S.user.id).eq('leg_id', legId).eq('draw_date', d);
@@ -716,6 +776,8 @@ async function refreshShared() {
   LAST_SYNC = Date.now();
   try {
     await reloadLegs(); await loadBets(addDays(todayBKK(), -7)); await loadTrials(); await loadSets();
+    const uf = await sb.from('user_formulas').select('*').eq('user_id', S.user.id).order('code'); if (!uf.error) { S.formulas = uf.data; E.setCustom(uf.data); }
+    await loadExtras(addDays(todayBKK(), -7)); await loadNotices(); RISK.clear();
     const v = (location.hash || '#today').slice(1);
     if (v === 'today' || v === '' || (v === 'stats' && ['trial', 'sum', 'legs'].includes(ST.view))) { const y = scrollY; await (views[v] || viewToday)(); scrollTo(0, y); }
   } catch (e) { console.warn('refresh', e); }
@@ -909,18 +971,20 @@ function legCard(leg, e) {
   const st = e.val == null ? '<span class="res wait">รอผล</span>' : `<span class="res ${e.hit ? 'win' : 'lose'}">${show3(e.val, e.val3)}</span>`;
   const pf = e.unbought ? '<div class="pf muted">ไม่ได้ซื้อ</div>' : e.missing && e.profit == null ? '' : e.profit == null ? `<div class="pf muted">ลงทุน ${fmt0(e.buy * e.stake)}</div>` : `<div class="pf ${cls(e.profit)}">${fmt(e.profit)}</div>`;
   const editing = S.cutEdit === leg.id && !S.share && !e.bet;
+  const ct = S.share || !useCentral() ? null : S.central.get(leg.id + '|' + S.date);
   let grid = '';
-  for (let i = 0; i < 100; i++) { const k = E.pad(i); grid += `<span class="${e.mode === 'cut' ? (e.cut.has(k) && !e.skip ? 'b' : 'c') : e.extra?.has(k) ? 'x' : e.cut.has(k) ? 'c' : 'b'}${k === e.val ? ' r' : ''}"${editing ? ` data-num="${k}" data-leg="${leg.id}"` : ''}>${k}</span>`; }
-  const exN = e.extra ? e.extra.size : 0;
+  for (let i = 0; i < 100; i++) { const k = E.pad(i); grid += `<span class="${e.mode === 'cut' ? (e.cut.has(k) && !e.skip ? 'b' : 'c') : e.extra?.has(k) ? (ct?.has(k) ? 'x ct' : 'x') : e.cut.has(k) ? 'c' : 'b'}${k === e.val ? ' r' : ''}"${editing ? ` data-num="${k}" data-leg="${leg.id}"` : ''}>${k}</span>`; }
+  const exN = e.extra ? e.extra.size : 0, ctN = e.extra ? [...e.extra].filter(k => ct?.has(k)).length : 0, myN = exN - ctN;
+  const exTx = [myN ? `+${myN} ตัดเอง` : '', ctN ? `+${ctN} กลาง` : ''].filter(Boolean).join(' · ');
   return `<div class="leg ${leg.trade ? '' : 'off'} ${S.open.has(leg.id) ? 'open' : ''}" data-id="${leg.id}" data-time="${esc(lot.draw_time || '')}" style="border-left:6px solid ${mktColor(leg, STRIPES)};background:${mktColor(leg, ROW_COLORS.map(c => lighten(c, 0.55)))}">
     <div class="hd">
       <div class="tm">${tm(lot)}</div>
       <div><div class="nm">${esc(lot.name)}<span class="sd">${leg.side}</span>${leg.trade && !S.share && S.legs.some(l => l.trade && (l.slip || 1) !== (leg.slip || 1)) ? `<span class="sd" style="background:#e9e2f7;color:#5b3a99">${esc(slipName(e.bet?.slip || leg.slip || 1))}</span>` : ''}${e.bet ? `<span class="sd" style="background:#e6f4ea;color:#1e6b34">✓ ซื้อแล้ว${e.bet.late ? ' (ลงหลังผลออก)' : ''}</span>` : ''}</div>
         ${leg.trade && !S.share && S.moveMode ? `<div class="row" style="margin:4px 0 2px;gap:6px"><span class="small muted">ย้ายไป</span>${slipSeg(leg)}</div>` : ''}
-        <div class="sub">${e.missing ? `<span class="warn">⚠ ยังไม่ลงผล ${thDate(e.missing, { day: 'numeric', month: 'short' })} — ยังไม่แสดง Cut</span>` : e.mode === 'cut' ? (e.skip ? `<span class="warn">ตัวตัด ${e.n} ตัว ${e.n ? 'เกิน ' + CUT_MAX : ''} — ไม่เล่นวันนี้</span> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}` : `<b style="color:#6d3fae">✂ ซื้อตัวตัด ${e.n} ตัว</b> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`) : `ตัด ${e.n}${exN ? ` <span style="color:#d93025">(+${exN} ตัดเอง)</span>` : ''} · ซื้อ <b class="${over ? 'warn' : ''}">${e.buy}</b> ตัว${over ? ' ⚠' : ''} · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`}
+        <div class="sub">${e.missing ? `<span class="warn">⚠ ยังไม่ลงผล ${thDate(e.missing, { day: 'numeric', month: 'short' })} — ยังไม่แสดง Cut</span>` : e.mode === 'cut' ? (e.skip ? `<span class="warn">ตัวตัด ${e.n} ตัว ${e.n ? 'เกิน ' + CUT_MAX : ''} — ไม่เล่นวันนี้</span> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}` : `<b style="color:#6d3fae">✂ ซื้อตัวตัด ${e.n} ตัว</b> · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`) : `ตัด ${e.n}${exN ? ` <span style="color:#d93025">(${exTx})</span>` : ''} · ซื้อ <b class="${over ? 'warn' : ''}">${e.buy}</b> ตัว${over ? ' ⚠' : ''} · <span style="font-family:var(--mono)">${esc(e.formula)}</span>${trialBadge(leg, e)}`}
           ${e.streak >= +S.settings.streak_alert && +S.settings.streak_alert > 0 ? `<span class="chip" style="background:#fdecea;color:#b3261e">ผิดติด ${e.streak}</span>` : ''}${backupChip(leg)}</div></div>
       <div class="rt">${st}${pf}</div>
-      ${e.missing || e.skip || !e.cut.size ? '' : `<div class="cutln">${[...e.cut].sort().map(k => e.extra?.has(k) ? `<s>${k}</s>` : k).join(' ')}</div>`}
+      ${e.missing || e.skip || !e.cut.size ? '' : `<div class="cutln">${[...e.cut].sort().map(k => e.extra?.has(k) ? `<s${ct?.has(k) ? ' class="ct"' : ''}>${k}</s>` : k).join(' ')}</div>`}
       ${S.share ? '' : riskLine(e.risk)}
     </div>
     <div class="body">
@@ -929,7 +993,8 @@ function legCard(leg, e) {
         <span class="small"><b>ตัดเลขเพิ่มวันนี้</b> — แตะเลขในตาราง หรือพิมพ์</span>
         <input type="text" inputmode="numeric" id="exin-${leg.id}" placeholder="เช่น 12 34 56" style="width:150px">
         <button class="btn sm" data-exadd="${leg.id}">เพิ่ม</button>
-        <button class="btn sm ghost" data-exclear="${leg.id}" ${exN ? '' : 'disabled'}>ล้าง (${exN})</button>
+        <button class="btn sm ghost" data-exclear="${leg.id}" ${(S.isAdmin ? exN : S.own.get(leg.id + '|' + S.date)?.size) ? '' : 'disabled'}>ล้าง (${S.isAdmin ? exN : S.own.get(leg.id + '|' + S.date)?.size || 0})</button>
+        ${S.isAdmin ? `<label class="small" style="color:#6d3fae"><input type="checkbox" data-central="${leg.id}" ${centralClosed(leg.id, S.date) ? (S.central.has(leg.id + '|' + S.date) ? 'checked disabled' : 'disabled') : isCentral(leg.id, S.date) ? 'checked' : ''}> ใช้เป็นตัวตัดกลาง (ทุกคน)${centralClosed(leg.id, S.date) ? ' · ผลออกแล้ว แก้ไม่ได้' : ''}</label>` : ''}
         <button class="btn sm pri" data-exdone="${leg.id}">✓ เสร็จ</button></div>` : ''}`}
       <div class="row" style="margin-top:10px">
         ${e.missing ? '' : `<button class="btn sm pri" data-copy="buy" data-id="${leg.id}">คัดลอกเลขซื้อ (${e.buy})</button>
@@ -2056,7 +2121,9 @@ async function viewSetup() {
       </div>
       <div class="row" style="margin-top:10px"><span class="small muted">ชื่อโพยย่อย</span>
         ${[1, 2, 3].map(n => `<input type="text" id="sn${n}" value="${esc(slipName(n))}" style="width:120px">`).join('')}</div>
+      ${'use_central' in S.settings ? `<label class="small" style="display:block;margin-top:10px"><input type="checkbox" id="usect" ${useCentral() ? 'checked' : ''}> รับตัวตัดกลางจากผู้ดูแล (เลขสีม่วง)</label>` : ''}
     </div>
+    ${S.isAdmin ? `<div class="card" id="usersCard"><h2>ผู้ใช้งาน</h2><div class="muted small">กำลังโหลด…</div></div><div class="card" id="sendCard" hidden></div>` : ''}
     <div class="card" id="shareCard">${shareCard()}</div>
     <div class="card" id="cfCard">${customFormulasCard()}</div>
     <div class="card">
@@ -2068,8 +2135,7 @@ async function viewSetup() {
       </div>
       <div id="legs">${legs.map(leg => legEditor(leg, from90)).join('')}</div>
     </div>
-    ${S.isAdmin ? `<div class="card" id="usersCard"><h2>ผู้ใช้งาน</h2><div class="muted small">กำลังโหลด…</div></div>
-    <div class="card">
+    ${S.isAdmin ? `<div class="card">
       <h2>ตลาด</h2>
       <div class="tbl" style="max-height:50vh"><table><thead><tr><th>ตลาด</th><th>เวลาออก</th><th>ลำดับ</th><th>ใช้งาน</th><th></th></tr></thead><tbody>
       ${[...S.lots].sort((a, b) => a.sort - b.sort).map(l => `<tr data-lot="${l.id}"><td><input type="text" value="${esc(l.name)}" data-k="name" style="width:170px"></td>
@@ -2093,10 +2159,10 @@ async function viewSetup() {
 
   $('#saveSet').onclick = async () => {
     const v = { user_id: S.user.id, stake: +$('#stake').value || 0, payout: +$('#payout').value || 0, max_buy: +$('#maxbuy').value || 0, loss_limit: +$('#losslim').value || 0, streak_alert: +$('#streakal').value || 0,
-      slip_names: [1, 2, 3].map(n => $('#sn' + n).value.trim() || `โพย ${n}`) };
+      slip_names: [1, 2, 3].map(n => $('#sn' + n).value.trim() || `โพย ${n}`), ...($('#usect') ? { use_central: $('#usect').checked } : {}) };
     const { error } = await sb.from('user_settings').upsert(v);
     if (error) return toast('บันทึกไม่สำเร็จ: ' + error.message, 4000);
-    S.settings = v; toast('บันทึกแล้ว'); viewSetup();
+    S.settings = v; for (const k of new Set([...S.own.keys(), ...S.central.keys()])) mergeExtra(k); RISK.clear(); toast('บันทึกแล้ว'); viewSetup();
   };
   $('#q').oninput = (e) => { SU.q = e.target.value.trim(); clearTimeout(SU.t); SU.t = setTimeout(() => { viewSetup().then(() => { const q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }); }, 300); };
   $$('[data-t]').forEach(b => b.onclick = () => { SU.tradeOnly = b.dataset.t === '1'; viewSetup(); });
@@ -2104,8 +2170,8 @@ async function viewSetup() {
   bindCustomFormulas();
   bindShares(); loadShares();
   if (S.isAdmin) { loadUsers(); bindAdminSetup(); }
-  sb.auth.getUser().then(({ data }) => { $('#who').textContent = data.user ? `เข้าระบบเป็น ${data.user.email} (${S.isAdmin ? 'ผู้ดูแล' : 'สมาชิก'})` : ''; });
-  $('#out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+  sb.auth.getUser().then(({ data }) => { $('#who').textContent = data.user ? `เข้าระบบเป็น ${data.user.email} (${S.act ? 'ผู้ดูแล กำลังใช้งานแทน ' + S.act.name : S.isAdmin ? 'ผู้ดูแล' : 'สมาชิก'})` : ''; });
+  $('#out').onclick = async () => { actStore(null); await sb.auth.signOut(); location.reload(); };
   $('#resetCfg').onclick = () => { store.set('tn_cfg', {}); location.reload(); };
 }
 function bindAdminSetup() {
@@ -2135,19 +2201,21 @@ async function loadUsers() {
   const box = $('#usersCard');
   const { data, error } = await sb.from('profiles').select('*').order('created_at');
   if (error) { box.innerHTML = `<h2>ผู้ใช้งาน</h2><span class="neg">${esc(error.message)}</span>`; return; }
+  drawSend(data);
   const pending = data.filter(u => !u.approved).length;
   box.innerHTML = `<h2>ผู้ใช้งาน ${pending ? `<span class="chip" style="background:#fff3cd">รออนุมัติ ${pending}</span>` : ''}</h2>
     <p class="hint" style="margin-top:0">ให้ผู้ใช้กด "สมัครใช้งาน" ที่หน้าเข้าสู่ระบบ แล้วกดอนุมัติที่นี่ · แต่ละคนมีสูตร ขาที่เทรด และค่าเทรดของตัวเอง ใช้ผลหวยชุดเดียวกัน · ผู้ดูแลเท่านั้นที่กรอกผล/แก้ตลาดได้</p>
     <div class="tbl" style="max-height:50vh"><table><thead><tr><th>ชื่อ / อีเมล</th><th>สมัครเมื่อ</th><th>สิทธิ์</th><th>อนุมัติ</th><th></th></tr></thead><tbody>
     ${data.map(u => { const me = u.user_id === S.user.id; return `<tr data-uid="${u.user_id}">
-      <td style="text-align:left"><b>${esc(u.display_name || '')}</b><br><span class="muted small">${esc(u.email || '')}</span></td>
+      <td style="text-align:left"><b>${esc(u.display_name || '')}</b><br><span class="muted small">${esc(u.email || '')}</span>${!me && u.approved ? '<br><button class="btn sm pri" data-act style="margin-top:4px">เข้าใช้แทน</button>' : ''}</td>
       <td class="small">${thDate(u.created_at.slice(0, 10), { day: 'numeric', month: 'short', year: '2-digit' })}</td>
       <td><select data-k="role" ${me ? 'disabled' : ''}><option value="member" ${u.role === 'member' ? 'selected' : ''}>สมาชิก</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>ผู้ดูแล</option></select></td>
       <td><button class="sw ${u.approved ? 'on' : ''}" data-k="approved" ${me ? 'disabled' : ''}></button></td>
-      <td>${me ? '<span class="muted small">คุณ</span>' : '<button class="btn sm" data-saveuser>บันทึก</button>'}</td></tr>`; }).join('')}
+      <td>${me ? '<span class="muted small">คุณ</span>' : `<button class="btn sm" data-saveuser>บันทึก</button>`}</td></tr>`; }).join('')}
     </tbody></table></div>`;
   $$('tr[data-uid]', box).forEach(tr => {
     const sw = $('[data-k="approved"]', tr); if (!sw.disabled) sw.onclick = () => sw.classList.toggle('on');
+    const ab = $('[data-act]', tr); if (ab) ab.onclick = () => { if (S.centralErr) return toast('ต้องรันไฟล์ SQL "ผู้ดูแลส่งโพย" ใน Supabase ก่อน', 4500); actStore(tr.dataset.uid); location.hash = '#today'; location.reload(); };
     const b = $('[data-saveuser]', tr); if (!b) return;
     b.onclick = async () => {
       const v = { role: $('[data-k="role"]', tr).value, approved: sw.classList.contains('on') };
@@ -2156,6 +2224,48 @@ async function loadUsers() {
       toast('บันทึกแล้ว'); loadUsers();
     };
   });
+}
+// ----- ส่งโพย/สูตรให้ผู้ใช้ -----
+const SD = { src: 's1', dst: '0', clear: true, how: 'use', to: new Set() };
+function sendItems() {
+  const set = SD.src.startsWith('set:') ? (S.sets || []).find(x => x.id === +SD.src.slice(4)) : null, n = /^s[123]$/.test(SD.src) ? +SD.src[1] : 0, t = todayBKK();
+  const raw = set ? set.items.filter(it => it.trade !== false && it.formula) : S.legs.filter(l => l.trade && l.formula && (!n || (l.slip || 1) === n));
+  const items = raw.filter(it => lotOf(it.lottery_id)).map(it => { const lot = lotOf(it.lottery_id), dt = lot.draw_time || '', out = resultOn(lot.id, t) || (dt >= '04:00' && nowHM() >= dt);
+    return { lottery_id: it.lottery_id, side: it.side, formula: [...E.parseFormula(it.formula)].join(','), slip: +SD.dst || it.slip || 1, from: out ? addDays(t, 1) : t }; }).filter(it => it.formula);
+  return { items, formulas: (set?.formulas || S.formulas || []).map(f => ({ code: f.code, name: f.name, def: f.def })), name: set ? set.name : n ? slipName(n) : 'โพยทั้งหมด' };
+}
+function drawSend(users) {
+  const box = $('#sendCard'); if (!box) return;
+  const U = users.filter(u => u.approved && u.user_id !== S.user.id); box.hidden = !U.length; if (!U.length) return;
+  for (const id of [...SD.to]) if (!U.some(u => u.user_id === id)) SD.to.delete(id);
+  const x = sendItems(), use = SD.how === 'use', opt = (v, t, c) => `<option value="${esc(v)}" ${c === v ? 'selected' : ''}>${esc(t)}</option>`;
+  box.innerHTML = `<h2>ส่งโพยให้ผู้ใช้</h2>
+    ${S.centralErr ? '<p class="neg small">ยังใช้ไม่ได้ ต้องรันไฟล์ SQL "ผู้ดูแลส่งโพย" ใน Supabase ก่อน</p>' : ''}
+    <div class="row" style="gap:8px">
+      <label>ส่ง <select id="sdsrc">${[1, 2, 3].map(n => opt('s' + n, slipName(n), SD.src)).join('')}${opt('all', 'ที่เทรดทั้งหมด', SD.src)}${(S.sets || []).filter(s => !s.name.startsWith('ก่อน')).map(s => opt('set:' + s.id, 'ชุด ' + s.name, SD.src)).join('')}</select></label>
+      <label>ใส่ใน <select id="sddst">${opt('0', 'โพยเดียวกับต้นทาง', SD.dst)}${[1, 2, 3].map(n => opt('' + n, 'โพย ' + n, SD.dst)).join('')}</select></label>
+      <div class="seg" id="sdhow"><button data-h="use" class="${use ? 'on' : ''}">ใช้ทันที</button><button data-h="save" class="${use ? '' : 'on'}">เก็บเป็นชุดสูตร</button></div>
+    </div>
+    ${use ? `<label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="sdclear" ${SD.clear ? 'checked' : ''}> เอาขาเดิมในโพยปลายทางออกก่อน (ให้เหมือนต้นทาง)</label>` : ''}
+    <div class="row" style="margin-top:8px;gap:6px"><button class="btn sm ghost" id="sdall">${SD.to.size === U.length ? 'ไม่เลือก' : 'เลือกทุกคน'}</button>${U.map(u => `<button class="btn sm ${SD.to.has(u.user_id) ? 'pri' : ''}" data-to="${u.user_id}">${SD.to.has(u.user_id) ? '✓ ' : ''}${esc(u.display_name || u.email)}</button>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><button class="btn pri" id="sdgo" ${SD.to.size && x.items.length && !S.centralErr ? '' : 'disabled'}>ส่ง ${x.items.length} ขา ให้ ${SD.to.size} คน</button></div>
+    <div id="sdres" class="small" style="margin-top:6px"></div>
+    <p class="hint">${use ? 'สูตรของผู้ใช้เปลี่ยนทันที ของเดิมเก็บเป็นชุดสูตรให้ย้อนกลับได้ · ขาที่ผลออกหรือกดซื้อแล้ววันนี้ สูตรใหม่เริ่มพรุ่งนี้' : 'โพยของผู้ใช้ไม่เปลี่ยน เขาเลือกกดใช้เองที่หน้าชุดสูตร'}</p>`;
+  const re = () => drawSend(users);
+  $('#sdsrc').onchange = (e) => { SD.src = e.target.value; re(); }; $('#sddst').onchange = (e) => { SD.dst = e.target.value; re(); };
+  $$('#sdhow button').forEach(b => b.onclick = () => { SD.how = b.dataset.h; re(); }); if ($('#sdclear')) $('#sdclear').onchange = (e) => { SD.clear = e.target.checked; re(); };
+  $('#sdall').onclick = () => { const all = SD.to.size === U.length; SD.to = new Set(all ? [] : U.map(u => u.user_id)); re(); };
+  $$('#sendCard [data-to]').forEach(b => b.onclick = () => { SD.to.has(b.dataset.to) ? SD.to.delete(b.dataset.to) : SD.to.add(b.dataset.to); re(); });
+  $('#sdgo').onclick = async (ev) => {
+    const b = ev.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = `ยืนยันส่ง "${x.name}" ให้ ${SD.to.size} คน?`; return; }
+    b.disabled = true; const to = U.filter(u => SD.to.has(u.user_id)), out = [], clear = use && SD.clear ? [...new Set(x.items.map(i => i.slip))] : [];
+    for (const u of to) {
+      b.textContent = `กำลังส่ง ${out.length + 1}/${to.length}…`;
+      const { data, error } = await sb.rpc('send_slip', { p_user: u.user_id, p_name: x.name, p_items: x.items, p_formulas: x.formulas, p_clear: clear, p_apply: use });
+      const nm = esc(u.display_name || u.email); out.push(error ? `<div class="neg">✗ ${nm}: ${esc(errMsg(error))}</div>` : `<div>✓ ${nm}: ${data.saved ? 'เก็บเป็นชุดสูตรแล้ว' : data.changed || data.off ? `เปลี่ยน ${data.changed} ขา${data.off ? ` · นำออก ${data.off} ขา` : ''}` : 'ใช้โพยนี้อยู่แล้ว'}</div>`);
+    }
+    re(); $('#sdres').innerHTML = out.join('');
+  };
 }
 // ----- แชร์โพย -----
 // ถ้า config.js ว่าง ให้แนบค่าเชื่อมต่อ (URL + anon key ซึ่งเปิดเผยได้) ไปกับลิงก์ เครื่องผู้รับจะเปิดได้ทันที
@@ -2183,14 +2293,14 @@ function shareCard() {
       <td><button class="btn sm" data-shcopy="${x.token}">คัดลอกลิงก์</button> <button class="btn sm ghost" data-shdel="${x.token}">ยกเลิก</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
 }
 async function loadShares() {
-  const { data } = await sb.from('shares').select('token,slip,name,pin_hash,created_at').order('created_at');
+  const { data } = await sb.from('shares').select('token,slip,name,pin_hash,created_at').eq('owner', S.user.id).order('created_at');
   S.shares = data || [];
   const c = $('#shareCard'); if (c) { c.innerHTML = shareCard(); bindShares(); }
 }
 function bindShares() {
   const make = async (pin) => {
     if (pin && pin.length < 4) return toast('รหัสอย่างน้อย 4 ตัว');
-    const { data, error } = await sb.rpc('create_share', { p_slip: +$('#shSlip').value, p_name: $('#shName').value.trim(), p_pin: pin || '' });
+    const { data, error } = await sb.rpc('create_share', { p_slip: +$('#shSlip').value, p_name: $('#shName').value.trim(), p_pin: pin || '', ...(S.act ? { p_owner: S.act.id } : {}) });
     if (error) return toast('แชร์ไม่สำเร็จ: ' + error.message, 4000);
     await loadShares(); copyText(shareLink(data) + (pin ? `\nรหัส: ${pin}` : ''));
   };
@@ -2538,6 +2648,7 @@ async function mapCustom(legs, formulas) {
   return map;
 }
 async function importShared(slip, clear) {
+  actStore(null);   // นำเข้าเข้าบัญชีที่ล็อกอินเสมอ
   const shared = S.share.data;
   const prof = await loadProfile();
   if (!prof || !prof.approved) throw new Error('บัญชียังไม่ได้รับอนุมัติ');
@@ -2573,9 +2684,10 @@ async function start() {
   try {
     const prof = await loadProfile();
     if (!prof || !prof.approved) return viewPending();
+    await startAct();
     await loadBase();
   }
-  catch (err) { $('#app').innerHTML = `<div class="card neg">โหลดข้อมูลไม่สำเร็จ: ${esc(errMsg(err))}<br><span class="muted small">ตรวจว่ารัน schema.sql รุ่นล่าสุดแล้ว</span><br><button class="btn" onclick="sb.auth.signOut().then(()=>location.reload())">ออกจากระบบ</button></div>`; return; }
+  catch (err) { $('#app').innerHTML = `<div class="card neg">โหลดข้อมูลไม่สำเร็จ: ${esc(errMsg(err))}<br><span class="muted small">ตรวจว่ารัน schema.sql รุ่นล่าสุดแล้ว</span><br>${S.act ? '<button class="btn" onclick="actStore(null);location.reload()">กลับบัญชีฉัน</button> ' : ''}<button class="btn" onclick="sb.auth.signOut().then(()=>location.reload())">ออกจากระบบ</button></div>`; return; }
   $('#tabs').hidden = false;
 
   route();
