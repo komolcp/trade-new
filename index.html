@@ -35,6 +35,7 @@ main{max-width:980px;margin:0 auto;padding:14px 12px 96px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .btn{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 12px;cursor:pointer;font-weight:600}
+a.btn{text-decoration:none;color:inherit;display:inline-block} a.btn.pri{color:#fff}
 .btn:active{transform:scale(.98)}
 .btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
 .btn.sm{padding:5px 9px;font-size:14px}
@@ -370,8 +371,11 @@ async function loadExtras(from) {
 async function loadNotices() { const q = await sb.from('user_notices').select('*').eq('user_id', S.user.id).order('id'); S.notices = q.error ? [] : q.data; }
 const noticeCard = () => !S.notices?.length || S.share ? '' : `<div class="card" style="background:#f3eefb;border-color:#cdbdea;padding:9px 12px">${S.notices.slice(-3).map(n => `<div class="small">${esc(n.body)} <span class="muted">· ${thDate(new Date(Date.parse(n.created_at) + 7 * 3600e3).toISOString().slice(0, 10), { day: 'numeric', month: 'short' })}</span></div>`).join('')}<div class="row" style="margin-top:6px"><button class="btn sm" id="ntok">รับทราบ</button></div></div>`;
 // เปิดแอปค้างไว้ก็ได้ตัวตัดกลางและโพยใหม่ภายใน 1 นาที
+let POLL = 0;
 async function pollShared() {
-  if (S.share || !S.user || !S.sets || document.visibilityState !== 'visible' || (S.isAdmin && !S.act)) return;
+  if (S.share || !S.user || !S.sets || document.visibilityState !== 'visible') return;
+  if ((S.due || ++POLL % 5 === 0) && /^(#today)?$/.test(location.hash) && !OPT.busy && !document.activeElement?.matches('input,textarea,select') && await syncResults() && /^(#today)?$/.test(location.hash)) { const y = scrollY; await viewToday(); scrollTo(0, y); }
+  if (S.isAdmin && !S.act) return;
   const [c, n] = await Promise.all([centralRows(addDays(todayBKK(), -1)), sb.from('user_notices').select('id').eq('user_id', S.user.id).order('id')]);
   if (c.error || n.error || sigOf(c.data, n.data) === sigOf(S.ceRows || [], S.notices || [])) return;
   LAST_SYNC = 0; refreshShared();
@@ -386,7 +390,7 @@ async function loadBase() {
     sb.from('user_formulas').select('*').eq('user_id', S.user.id).order('code'),
   ]);
   for (const r of [l, st, uf]) if (r.error) throw r.error;
-  S.lots = l.data; if (st.data) S.settings = st.data;
+  S.lots = l.data.map(x => ({ ...x, draw_time: /^\d:/.test(x.draw_time || '') ? '0' + x.draw_time : x.draw_time })); if (st.data) S.settings = st.data;
   S.formulas = uf.data; E.setCustom(uf.data);
   await loadExtras(addDays(todayBKK(), -400)); await loadNotices();
   S.bets = new Map(); S.betDays = new Set(); await loadBets(addDays(todayBKK(), -400));
@@ -484,10 +488,45 @@ function summarize(list) {
   return { plays, wins, unit, profit: unit * +S.settings.stake, maxL, curL: cur, rate: plays ? wins / plays : 0 };
 }
 
+// ---------- รับข้อความผลที่ส่งมาจากปุ่มบนคอม (#paste=) หรือแชร์จาก Android (#shared) ----------
+const RESULT_WEB = 'https://exphuay.com/result';
+let INBOX = null;   // ข้อความที่รอแสดงในหน้ากรอกผล (ต้องตรวจแล้วกดบันทึกเองเสมอ)
+async function takeInbox() {
+  const h = location.hash; let txt = null;
+  if (h.startsWith('#paste=')) { try { txt = decodeURIComponent(h.slice(7)); } catch { txt = ''; } }
+  else if (h === '#shared') { txt = ''; try { const c = await caches.open('tn-share'), r = await c.match('shared-text'); if (r) { txt = await r.text(); await c.delete('shared-text'); } } catch {} }
+  if (txt == null) return false;
+  history.replaceState(null, '', location.pathname + location.search + '#entry');
+  INBOX = txt; S.date = todayBKK(); return true;
+}
+const bookmarklet = () => `javascript:(function(){var t=(document.body.innerText||'').slice(0,200000);var u=${JSON.stringify(location.origin + location.pathname)}+'#paste='+encodeURIComponent(t);if(!window.open(u,'_blank'))location.href=u;})();`;
+// ผลวันนี้ที่ถึงเวลาออกเกิน 15 นาทีแล้วแต่ยังไม่ลง (ไม่นับตลาดที่ปกติไม่ออกวันนี้ของสัปดาห์)
+function dueLegs(legs, d) {
+  if (S.share || d !== todayBKK()) return [];
+  const lim = new Date(Date.now() + 7 * 3600e3 - 15 * 60e3).toISOString(); if (lim.slice(0, 10) < d) return [];
+  const now = lim.slice(11, 16);
+  return legs.filter(l => { const lot = lotOf(l.lottery_id); return lot?.draw_time && lot.draw_time <= now && !resultOn(lot.id, d) && [1, 2, 3, 4].some(k => resultOn(lot.id, addDays(d, -7 * k))); });
+}
+function drawDue() {
+  const box = $('#duebar'); if (!box) return;
+  const L = dueLegs(S.dueFrom || [], S.date), names = [...new Map(L.map(l => [l.lottery_id, lotOf(l.lottery_id)])).values()].sort((a, b) => a.draw_time.localeCompare(b.draw_time)); S.due = L.length;
+  box.innerHTML = !L.length ? '' : `<div class="card" style="background:#eef4fb;border-color:#bcd3ec;padding:9px 12px"><b style="color:#1f4e82">ถึงเวลาออกแล้ว ยังไม่ลงผล ${L.length} ขา</b>
+    <div class="small muted">${names.slice(0, 6).map(x => `${esc(x.draw_time)} ${esc(x.name)}`).join(' · ')}${names.length > 6 ? ` · อีก ${names.length - 6} ตลาด` : ''}</div>
+    <div class="row" style="margin-top:6px;gap:6px"><a class="btn sm" href="${RESULT_WEB}" target="_blank" rel="noopener">เปิดเว็บผล</a><a class="btn sm pri" href="#entry">ไปวางผล</a></div></div>`;
+}
+// ผลที่ลงจากเครื่องอื่นหรือจากชีต ขึ้นเองโดยไม่ต้องเปิดแอปใหม่
+async function syncResults() {
+  const q = await fetchRows(() => sb.from('results').select('lottery_id,draw_date,top,bottom,top3').gte('draw_date', addDays(todayBKK(), -1)).order('draw_date').order('lottery_id'));
+  if (q.error) return false;
+  const neu = q.data.filter(r => { const o = resultOn(r.lottery_id, r.draw_date); return !o || o.t !== r.top || o.b !== r.bottom || (o.t3 || null) !== (r.top3 || null); });
+  if (neu.length) { putResults(neu); RISK.clear(); } return neu.length > 0;
+}
+
 // ---------- Router ----------
 const views = { today: viewToday, entry: viewEntry, stats: viewStats, setup: viewSetup };
 function route() {
   if (S.share) return;
+  if (/^#(paste=|shared$)/.test(location.hash)) { takeInbox().then(route); return; }
   const v = (location.hash || '#today').slice(1);
   const fn = views[v] || viewToday;
   $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.v === (views[v] ? v : 'today')));
@@ -520,6 +559,7 @@ const nowHM = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(11, 16
 function markPast() {
   const isToday = S.date === todayBKK(), now = nowHM();
   $$('[data-time]').forEach(el => el.classList.toggle('past', isToday && !!el.dataset.time && el.dataset.time <= now));
+  drawDue();
 }
 setInterval(() => { if (document.visibilityState === 'visible') markPast(); }, 60e3);
 async function viewToday() {
@@ -573,6 +613,7 @@ async function viewToday() {
       <div class="muted small" style="margin-top:6px">${thDate(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
     </div>
     ${+S.settings.loss_limit > 0 && done.length && pday <= -S.settings.loss_limit ? `<div class="card" style="background:#fdecea;border-color:#f3b8b2"><b class="neg">⛔ ขาดทุนวันนี้ ${fmt0(-pday)} บาท เกินเพดาน ${fmt0(S.settings.loss_limit)} บาทที่ตั้งไว้</b><div class="hint">ควรพักขาที่เหลือของวันนี้</div></div>` : ''}
+    <div id="duebar"></div>
     ${waiting.length ? `<div class="card" style="background:#fff8e6;border-color:#f0d58c"><b class="warn">⚠ ยังไม่ลงผลวานนี้ ${waiting.length} ขา</b> <span class="small">— ไม่แสดง Cut Number ของขาเหล่านี้จนกว่าจะลงผล: ${esc([...new Set(waiting.map(x => lotOf(x.leg.lottery_id).name))].join(', '))}</span>${S.share ? '' : ' <a href="#entry" class="small">ไปที่ กรอกผล →</a>'}</div>` : ''}
     <div class="stats">
       <div class="stat"><div class="k">${S.filter === 'cut' ? 'ขาซื้อตัวตัด' : S.filter === 'all' ? 'ขาที่แสดง' : S.filter === 'trade' ? 'ขาที่เทรด' : esc(slipName(S.filter))}</div><div class="v">${shown.filter(x => !x.e.skip).length}${waiting.length ? ` <span class="small warn" style="font-family:Sarabun">รอผล ${waiting.length}</span>` : ''}</div></div>
@@ -592,6 +633,7 @@ async function viewToday() {
     <div class="row" style="margin-bottom:8px"><div class="seg" id="tv"><button data-tv="cards" class="${asTable ? '' : 'on'}">การ์ด</button><button data-tv="table" class="${asTable ? 'on' : ''}">ตาราง Cut</button></div></div>
     <div id="list">${(setMarketOrder(ev.map(x => x.leg)), '')}${!ev.length ? `<div class="card muted">${S.filter === 'all' ? 'ไม่มีขา' : 'ยังไม่ได้เลือกขาที่เทรด — ไปที่ ตั้งค่า'}</div>` : asTable ? todayTable(ev, d) : ev.map(x => legCard(x.leg, x.e)).join('')}</div>
     <p class="hint">โอกาสแพ้ = สูตรนี้แพ้กี่ % ใน 100 วันล่าสุด · ตามเลขที่ซื้อวันนี้ = เลขที่ไม่ได้ซื้อ ÷ 100 ถ้าสองค่าต่างกันมาก ให้ระวังว่าสูตรถูกเลือกจากช่วงที่ผลดีพอดี · "หลังผิด…ติด" = เคยแพ้ต่อกี่ % ในสถานการณ์เดียวกัน (ตัวเลขในวงเล็บคือจำนวนครั้ง ยิ่งน้อยยิ่งเชื่อถือได้น้อย)<br>เลขสีเขียว = เลขที่ซื้อ · เลขขีดฆ่า = Cut Number · กรอบดำ = ผลที่ออก · ขาที่เลยเวลาออกผลวันนี้จะจางลง · กำไรคิดที่ ${S.settings.stake} บาท/ตัว จ่าย ${S.settings.payout}</p>`;
+  S.dueFrom = S.filter === 'all' ? S.legs.filter(l => l.trade) : legs;   // ดู "ทุกขา" อยู่ ก็เตือนเฉพาะขาที่เทรด
   markPast();
   bindImport();
   const redrawT = () => { const y = scrollY; return viewToday().then(() => scrollTo(0, y)); };
@@ -777,7 +819,7 @@ async function refreshShared() {
   try {
     await reloadLegs(); await loadBets(addDays(todayBKK(), -7)); await loadTrials(); await loadSets();
     const uf = await sb.from('user_formulas').select('*').eq('user_id', S.user.id).order('code'); if (!uf.error) { S.formulas = uf.data; E.setCustom(uf.data); }
-    await loadExtras(addDays(todayBKK(), -7)); await loadNotices(); RISK.clear();
+    await loadExtras(addDays(todayBKK(), -7)); await loadNotices(); await syncResults(); RISK.clear();
     const v = (location.hash || '#today').slice(1);
     if (v === 'today' || v === '' || (v === 'stats' && ['trial', 'sum', 'legs'].includes(ST.view))) { const y = scrollY; await (views[v] || viewToday)(); scrollTo(0, y); }
   } catch (e) { console.warn('refresh', e); }
@@ -1041,10 +1083,17 @@ function viewEntry() {
     </div>
     <div class="card">
       <h3>วางผลจากเว็บ</h3>
-      <p class="hint" style="margin-top:0">เปิด <a href="https://exphuay.com/result" target="_blank" rel="noopener">exphuay.com/result</a> → กดค้างเลือกทั้งหมด (คอม: Ctrl+A) → คัดลอก → วางที่นี่ → กดบันทึก ระบบอ่านชื่อตลาด เลขบน 3 ตัว และล่าง 2 ตัวให้เอง พร้อมวันที่จากหัวหน้าเว็บ<br>หรือพิมพ์บรรทัดละตลาด เช่น <code>ลาวประตูชัย 76 85</code></p>
+      <div class="row" style="gap:8px;margin-bottom:8px"><a class="btn" href="${RESULT_WEB}" target="_blank" rel="noopener">เปิดเว็บผล</a><button class="btn pri" id="clip">วางจากคลิปบอร์ด</button></div>
       <textarea id="paste" rows="4" placeholder="วางข้อความที่นี่" style="width:100%;border:1px solid var(--line);border-radius:10px;padding:8px;font:inherit"></textarea>
       <div id="pasteInfo" class="small" style="margin-top:6px"></div>
       <div class="row" style="margin-top:8px"><button class="btn pri" id="applyPaste" disabled>บันทึกผลที่วาง</button></div>
+      <details style="margin-top:10px"><summary class="small" style="cursor:pointer">วิธีส่งผลเข้าแอป</summary>
+        <div class="small" style="margin-top:6px">
+          <p style="margin:0 0 8px"><b>ทุกเครื่อง</b> ที่เว็บผล เลือกทั้งหมด (คอม Ctrl+A) → คัดลอก → กลับมากด "วางจากคลิปบอร์ด" หรือพิมพ์เองบรรทัดละตลาด เช่น <code>ลาวประตูชัย 76 85</code></p>
+          <p style="margin:0 0 8px"><b>Android</b> ติดตั้งแอปนี้ไว้ที่หน้าจอโฮมก่อน แล้วที่เว็บผล กดค้างเลือกทั้งหมด → แชร์ → Trade NEW</p>
+          <p style="margin:0 0 6px"><b>คอม</b> ลากปุ่มนี้ไปไว้ที่แถบบุ๊กมาร์ก (กด Ctrl+Shift+B ถ้าไม่เห็นแถบ) ครั้งต่อไปเปิดเว็บผลแล้วกดปุ่มนั้นครั้งเดียว</p>
+          <div class="row" style="gap:6px"><a class="btn sm" id="bml" href="${esc(bookmarklet())}">ส่งผลเข้า Trade NEW</a><button class="btn sm ghost" id="bmc">คัดลอกโค้ดปุ่ม</button></div>
+        </div></details>
     </div>
     ${S.isAdmin ? manualEntryHtml(lots, d) : '<div class="card hint">กรอกผลเองทีละตลาดได้เฉพาะผู้ดูแล · สมาชิกใช้ "วางผลจากเว็บ" ด้านบน (เพิ่มผลที่ยังไม่มีได้ ผลที่มีอยู่แล้วแก้ได้เฉพาะผู้ดูแล)</div>'}`;
   const go = (n) => { S.date = n; viewEntry(); };
@@ -1101,6 +1150,12 @@ function viewEntry() {
       store.set('tn_alias', m); toast(sel.value ? `จับคู่ "${sel.dataset.alias}" → ${lotOf(+sel.value).name}` : 'ยกเลิกการจับคู่'); paste.oninput();
     });
   };
+  const fill = (txt) => { paste.value = txt; paste.oninput(); $('#pasteInfo').scrollIntoView({ block: 'center' });
+    if (!parsed.items.length && !parsed.unknown.length) info.innerHTML = `<span class="warn">${!txt.trim() ? 'ไม่มีข้อความส่งมา ลองคัดลอกแล้วกด "วางจากคลิปบอร์ด"' : /^\s*(.{0,120}\n)?\s*https?:\/\/\S+\s*(\n.{0,120})?$/.test(txt) ? 'ได้มาแค่ลิงก์ของเว็บ ต้องเลือกข้อความทั้งหมดในหน้าผลก่อน แล้วจึงแชร์' : 'ไม่พบผลหวยในข้อความ'}</span>`; };
+  $('#clip').onclick = async () => { let x; try { x = await navigator.clipboard.readText(); } catch { paste.focus(); return toast('เครื่องนี้ไม่ให้อ่านคลิปบอร์ด กดค้างในช่องแล้วเลือก "วาง"', 4000); } x.trim() ? fill(x) : toast('คลิปบอร์ดว่าง คัดลอกผลจากเว็บก่อน', 3000); };
+  $('#bml').onclick = (e) => { e.preventDefault(); toast('ลากปุ่มนี้ไปไว้ที่แถบบุ๊กมาร์ก ไม่ใช่กดตรงนี้', 3500); };
+  $('#bmc').onclick = () => copyText(bookmarklet());
+  if (INBOX != null) { const x = INBOX; INBOX = null; fill(x); }
   btn.onclick = async () => {
     if (!parsed?.items.length) return;
     btn.disabled = true;
@@ -1168,6 +1223,18 @@ function lotMatcher() {
   return { get, has: (n) => !!get(n) };
 }
 function parsePasted(text, fallbackDate) {
+  const r = parseLines(text, fallbackDate); if (r.items.length || r.unknown.length) return r;
+  // บรรทัดหายตอนแชร์: ตัดหลังเลข "3 ตัว 2 ตัว" แล้วหาชื่อตลาดที่ยาวที่สุดหน้าตัวเลข
+  const M = lotMatcher(), items = new Map(), unknown = []; let p = 0;
+  const flat = text.replace(/\s+/g, ' ').replace(/(^| )\d{1,2}[:.]\d{2}(?= )/g, '$1');
+  for (const m of flat.matchAll(/(?:^| )(\d{3}) (\d{2})(?= |$)/g)) {
+    const w = flat.slice(p, m.index).trim().split(' '); p = m.index + m[0].length; let id = null;
+    for (let i = Math.max(0, w.length - 6); i < w.length && !id; i++) id = M.get(w.slice(i).join(' '));
+    if (id) items.set(id, { id, d: r.date, t: m[1].slice(1), t3: m[1], b: m[2] }); else if (/[ก-๙A-Za-z]/.test(w[w.length - 1] || '')) unknown.push(w.slice(-3).join(' '));
+  }
+  return { ...r, items: [...items.values()], unknown: items.size ? [...new Set(unknown)] : [] };
+}
+function parseLines(text, fallbackDate) {
   const byName = lotMatcher();
   const lines = text.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
   let date = fallbackDate, dateFound = false;
@@ -2671,6 +2738,7 @@ async function importShared(slip, clear) {
   return n;
 }
 async function start() {
+  await takeInbox();
   const sm = location.hash.match(/^#s=([A-Za-z0-9]+)(?:&c=([A-Za-z0-9_-]+))?/);
   if (sm) {
     if (sm[2] && !getCfg().url) {
